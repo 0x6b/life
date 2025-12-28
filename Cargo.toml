@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 crossterm = "0.28"
+lexopt = "0.3"
 rand = "0.8"
