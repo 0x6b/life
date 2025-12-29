@@ -246,7 +246,7 @@ impl Life {
             changed += (was_alive != is_alive) as usize;
         }
         swap(&mut self.cells, &mut self.buf);
-        let threshold = self.cells.len() / 100;
+        let threshold = self.cells.len() / 33;
         if changed < threshold {
             self.stale_count += 1;
         } else {
