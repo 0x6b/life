@@ -155,12 +155,11 @@ fn run(life: &mut Life) -> Result<()> {
 
             if poll(Duration::from_millis(life.delay))? {
                 match read()? {
-                    Event::Key(k)
-                        if k.kind == KeyEventKind::Press
-                            && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc) =>
-                    {
-                        break;
-                    }
+                    Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+                        KeyCode::Char('q') | KeyCode::Esc => break,
+                        KeyCode::Char('r') => life.reset(),
+                        _ => {}
+                    },
                     Event::Resize(w, h) => {
                         (tw, th) = (w as usize, h as usize - 1);
                         *life = life.resized(tw * 2, th * 4);

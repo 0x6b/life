@@ -1,6 +1,6 @@
 # Life
 
-Terminal-based Conway's Game of Life using Braille characters for 2×4 sub-cell resolution.
+Terminal-based Conway's Game of Life using Braille characters.
 
 ## Run
 
@@ -17,7 +17,8 @@ cargo run --release -- [OPTIONS]
 
 ## Controls
 
-Press `q` or `Esc` to quit.
+- <kbd>r</kbd> — Reseed the simulation
+- <kbd>q</kbd> or <kbd>Esc</kbd> — Quit
 
 ## License
 
