@@ -1,5 +1,5 @@
 use std::{
-    io::{stdout, BufWriter, Result, Write},
+    io::{BufWriter, Result, Write, stdout},
     mem::swap,
     process::exit,
     thread::sleep,
@@ -8,11 +8,11 @@ use std::{
 
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{poll, read, Event, KeyCode, KeyEventKind},
+    event::{Event, KeyCode, KeyEventKind, poll, read},
     execute, queue,
     style::{Color, ResetColor, SetForegroundColor},
     terminal::{
-        disable_raw_mode, enable_raw_mode, size, EnterAlternateScreen, LeaveAlternateScreen,
+        EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size,
     },
 };
 use rand::rng;
