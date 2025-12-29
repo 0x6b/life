@@ -1,5 +1,5 @@
 use std::{
-    io::{self, Write},
+    io::{stdout, Result, Write},
     mem::swap,
     process::exit,
     thread::sleep,
@@ -8,15 +8,14 @@ use std::{
 
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{poll, read, Event, KeyCode, KeyEventKind},
     execute, queue,
     style::{Color, ResetColor, SetForegroundColor},
-    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{
+        disable_raw_mode, enable_raw_mode, size, EnterAlternateScreen, LeaveAlternateScreen,
+    },
 };
-use event::{poll, read};
-use io::{Result, stdout};
 use rand::rng;
-use terminal::{disable_raw_mode, enable_raw_mode, size};
 
 const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
 const NEIGHBORS: [(isize, isize); 8] =
