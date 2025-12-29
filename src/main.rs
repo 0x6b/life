@@ -1,5 +1,5 @@
 use std::{
-    io::{stdout, Result, Write},
+    io::{stdout, BufWriter, Result, Write},
     mem::swap,
     process::exit,
     thread::sleep,
@@ -128,7 +128,7 @@ const fn color(age: u8) -> Color {
 
 fn run(life: &mut Life) -> Result<()> {
     let (mut tw, mut th) = (life.w / 2, life.cells.len() / life.w / 4);
-    let mut out = stdout();
+    let mut out = BufWriter::new(stdout());
 
     execute!(out, EnterAlternateScreen, Hide)?;
     enable_raw_mode()?;
