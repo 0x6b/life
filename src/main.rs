@@ -1,33 +1,100 @@
+use std::{
+    io::{self, Write},
+    mem::swap,
+    process::exit,
+    thread::sleep,
+    time::Duration,
+};
+
 use crossterm::{
-    cursor::{Hide, MoveTo, Show}, event::{self, Event, KeyCode, KeyEventKind},
-    execute, queue, style::{Color, ResetColor, SetForegroundColor},
+    cursor::{Hide, MoveTo, Show},
+    event::{self, Event, KeyCode, KeyEventKind},
+    execute, queue,
+    style::{Color, ResetColor, SetForegroundColor},
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use std::{io::{self, Write}, mem, time::Duration};
+use event::{poll, read};
+use io::{Result, stdout};
+use rand::rng;
+use terminal::{disable_raw_mode, enable_raw_mode, size};
 
 const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
-const NEIGHBORS: [(isize, isize); 8] = [(-1,-1),(0,-1),(1,-1),(-1,0),(1,0),(-1,1),(0,1),(1,1)];
+const NEIGHBORS: [(isize, isize); 8] =
+    [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
-struct Life { w: usize, cells: Box<[u8]>, buf: Box<[u8]>, seed: f64, threshold: f64, delay: u64 }
+struct Life {
+    w: usize,
+    cells: Box<[u8]>,
+    buf: Box<[u8]>,
+    seed: f64,
+    threshold: f64,
+    delay: u64,
+}
 
 impl Life {
     fn new(w: usize, h: usize, seed: f64, threshold: f64, delay: u64) -> Self {
-        Self { w, cells: Self::random_cells(w * h, seed), buf: vec![0; w * h].into(), seed, threshold, delay }
+        Self {
+            w,
+            cells: Self::random_cells(w * h, seed),
+            buf: vec![0; w * h].into(),
+            seed,
+            threshold,
+            delay,
+        }
     }
 
     fn random_cells(n: usize, seed: f64) -> Box<[u8]> {
-        let mut r = rand::rng();
+        let mut r = rng();
         (0..n).map(|_| rand::Rng::random_bool(&mut r, seed) as u8).collect()
     }
 
-    fn resized(&self, w: usize, h: usize) -> Self { Self::new(w, h, self.seed, self.threshold, self.delay) }
-    fn reset(&mut self) { self.cells = Self::random_cells(self.cells.len(), self.seed); }
-    fn alive_ratio(&self) -> f64 { self.cells.iter().filter(|&&c| c > 0).count() as f64 / self.cells.len() as f64 }
-    fn get(&self, x: usize, y: usize) -> u8 { self.cells.get(y * self.w + x).copied().unwrap_or(0) }
-    fn max_age(&self, tx: usize, ty: usize) -> u8 { (0..8).map(|i| self.get(tx * 2 + i / 4, ty * 4 + i % 4)).max().unwrap() }
+    fn resized(&self, w: usize, h: usize) -> Self {
+        Self::new(w, h, self.seed, self.threshold, self.delay)
+    }
+    fn reset(&mut self) {
+        self.cells = Self::random_cells(self.cells.len(), self.seed);
+    }
+    fn alive_ratio(&self) -> f64 {
+        self.cells.iter().filter(|&&c| c > 0).count() as f64 / self.cells.len() as f64
+    }
+    fn get(&self, x: usize, y: usize) -> u8 {
+        self.cells.get(y * self.w + x).copied().unwrap_or(0)
+    }
+    fn max_age(&self, tx: usize, ty: usize) -> u8 {
+        (0..8)
+            .map(|i| self.get(tx * 2 + i / 4, ty * 4 + i % 4))
+            .max()
+            .unwrap()
+    }
     fn braille(&self, tx: usize, ty: usize) -> char {
-        char::from_u32(0x2800 + (0..8).filter(|&i| self.get(tx * 2 + i / 4, ty * 4 + i % 4) > 0)
-            .map(|i| DOTS[i / 4][i % 4]).sum::<u32>()).unwrap()
+        char::from_u32(
+            0x2800
+                + (0..8)
+                    .filter(|&i| self.get(tx * 2 + i / 4, ty * 4 + i % 4) > 0)
+                    .map(|i| DOTS[i / 4][i % 4])
+                    .sum::<u32>(),
+        )
+        .unwrap()
+    }
+
+    fn from_args() -> Result<Self> {
+        use lexopt::prelude::*;
+        let (mut seed, mut threshold, mut delay) = (0.3, 0.05, 100);
+        let mut p = lexopt::Parser::from_env();
+        while let Some(arg) = p.next().unwrap() {
+            match arg {
+                Short('s') | Long("seed") => seed = p.value().unwrap().parse().unwrap(),
+                Short('t') | Long("threshold") => threshold = p.value().unwrap().parse().unwrap(),
+                Short('d') | Long("delay") => delay = p.value().unwrap().parse().unwrap(),
+                Short('h') | Long("help") => {
+                    println!("Usage: life [-s <seed>] [-t <threshold>] [-d <delay_ms>]");
+                    exit(0);
+                }
+                _ => {}
+            }
+        }
+        let (w, h) = size()?;
+        Ok(Self::new(w as usize * 2, (h as usize - 1) * 4, seed, threshold, delay))
     }
 }
 
@@ -37,13 +104,20 @@ impl Iterator for Life {
         let (w, h) = (self.w, self.cells.len() / self.w);
         self.buf.iter_mut().enumerate().for_each(|(i, cell)| {
             let (x, y) = (i % w, i / w);
-            let n = NEIGHBORS.iter().filter(|&&(dx, dy)| {
-                let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
-                nx < w && ny < h && self.cells[ny * w + nx] > 0
-            }).count();
-            *cell = if n == 3 || (n == 2 && self.cells[i] > 0) { self.cells[i].saturating_add(1) } else { 0 };
+            let n = NEIGHBORS
+                .iter()
+                .filter(|&&(dx, dy)| {
+                    let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+                    nx < w && ny < h && self.cells[ny * w + nx] > 0
+                })
+                .count();
+            *cell = if n == 3 || (n == 2 && self.cells[i] > 0) {
+                self.cells[i].saturating_add(1)
+            } else {
+                0
+            };
         });
-        mem::swap(&mut self.cells, &mut self.buf);
+        swap(&mut self.cells, &mut self.buf);
         Some(self.alive_ratio())
     }
 }
@@ -53,12 +127,12 @@ const fn color(age: u8) -> Color {
     Color::Rgb { r: v, g: v, b: v }
 }
 
-fn run(life: &mut Life) -> io::Result<()> {
+fn run(life: &mut Life) -> Result<()> {
     let (mut tw, mut th) = (life.w / 2, life.cells.len() / life.w / 4);
-    let mut out = io::stdout();
+    let mut out = stdout();
 
     execute!(out, EnterAlternateScreen, Hide)?;
-    terminal::enable_raw_mode()?;
+    enable_raw_mode()?;
 
     let res = (|| {
         loop {
@@ -66,18 +140,28 @@ fn run(life: &mut Life) -> io::Result<()> {
             for ty in 0..th {
                 (0..tw).try_for_each(|tx| {
                     let age = life.max_age(tx, ty);
-                    if age > 0 { queue!(out, SetForegroundColor(color(age))) }
-                    else { queue!(out, ResetColor) }?;
+                    if age > 0 {
+                        queue!(out, SetForegroundColor(color(age)))
+                    } else {
+                        queue!(out, ResetColor)
+                    }?;
                     write!(out, "{}", life.braille(tx, ty))
                 })?;
                 queue!(out, ResetColor)?;
-                if ty < th - 1 { write!(out, "\r\n")?; }
+                if ty < th - 1 {
+                    write!(out, "\r\n")?;
+                }
             }
             out.flush()?;
 
-            if event::poll(Duration::from_millis(life.delay))? {
-                match event::read()? {
-                    Event::Key(k) if k.kind == KeyEventKind::Press && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc) => break,
+            if poll(Duration::from_millis(life.delay))? {
+                match read()? {
+                    Event::Key(k)
+                        if k.kind == KeyEventKind::Press
+                            && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc) =>
+                    {
+                        break;
+                    }
                     Event::Resize(w, h) => {
                         (tw, th) = (w as usize, h as usize - 1);
                         *life = life.resized(tw * 2, th * 4);
@@ -85,32 +169,18 @@ fn run(life: &mut Life) -> io::Result<()> {
                     _ => {}
                 }
             }
-            if life.next().unwrap() < life.threshold { life.reset(); }
+            if life.next().unwrap() < life.threshold {
+                life.reset();
+            }
         }
         Ok(())
     })();
 
-    terminal::disable_raw_mode()?;
+    disable_raw_mode()?;
     execute!(out, Show, LeaveAlternateScreen)?;
     res
 }
 
-fn main() -> io::Result<()> {
-    use lexopt::prelude::*;
-    let (mut seed, mut threshold, mut delay) = (0.3, 0.05, 100);
-    let mut p = lexopt::Parser::from_env();
-    while let Some(arg) = p.next().unwrap() {
-        match arg {
-            Short('s') | Long("seed") => seed = p.value().unwrap().parse().unwrap(),
-            Short('t') | Long("threshold") => threshold = p.value().unwrap().parse().unwrap(),
-            Short('d') | Long("delay") => delay = p.value().unwrap().parse().unwrap(),
-            Short('h') | Long("help") => {
-                println!("Usage: life [-s <seed>] [-t <threshold>] [-d <delay_ms>]");
-                std::process::exit(0);
-            }
-            _ => {}
-        }
-    }
-    let (w, h) = terminal::size()?;
-    run(&mut Life::new(w as usize * 2, (h as usize - 1) * 4, seed, threshold, delay))
+fn main() -> Result<()> {
+    run(&mut Life::from_args()?)
 }
