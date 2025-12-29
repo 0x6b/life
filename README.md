@@ -12,6 +12,7 @@ cargo run --release -- [OPTIONS]
 
 - `-s, --seed <0.0-1.0>` — Initial cell density (default: 0.3)
 - `-t, --threshold <0.0-1.0>` — Reset when alive ratio falls below this (default: 0.05)
+- `-d, --delay <ms>` — Frame delay in milliseconds (default: 100)
 - `-h, --help` — Show help
 
 ## Controls
