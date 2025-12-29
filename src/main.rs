@@ -32,9 +32,11 @@ struct Life {
 
 impl Life {
     fn new(w: usize, h: usize, seed: f64, threshold: f64, delay: u64) -> Self {
+        let mut cells = vec![0u8; w * h].into_boxed_slice();
+        Self::fill_random(&mut cells, seed);
         Self {
             w,
-            cells: Self::random_cells(w * h, seed),
+            cells,
             buf: vec![0; w * h].into(),
             seed,
             threshold,
@@ -42,16 +44,16 @@ impl Life {
         }
     }
 
-    fn random_cells(n: usize, seed: f64) -> Box<[u8]> {
+    fn fill_random(cells: &mut [u8], seed: f64) {
         let mut r = rng();
-        (0..n).map(|_| rand::Rng::random_bool(&mut r, seed) as u8).collect()
+        cells.iter_mut().for_each(|c| *c = rand::Rng::random_bool(&mut r, seed) as u8);
     }
 
     fn resized(&self, w: usize, h: usize) -> Self {
         Self::new(w, h, self.seed, self.threshold, self.delay)
     }
     fn reset(&mut self) {
-        self.cells = Self::random_cells(self.cells.len(), self.seed);
+        Self::fill_random(&mut self.cells, self.seed);
     }
     fn alive_ratio(&self) -> f64 {
         self.cells.iter().filter(|&&c| c > 0).count() as f64 / self.cells.len() as f64
@@ -135,6 +137,7 @@ fn run(life: &mut Life) -> Result<()> {
     enable_raw_mode()?;
 
     let res = (|| {
+        'main: loop {
             for ty in 0..th {
                 for tx in 0..tw {
                     let ch = life.braille(tx, ty);
