@@ -129,26 +129,28 @@ const fn color(age: u8) -> Color {
 fn run(life: &mut Life) -> Result<()> {
     let (mut tw, mut th) = (life.w / 2, life.cells.len() / life.w / 4);
     let mut out = BufWriter::new(stdout());
+    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); tw * th].into();
 
     execute!(out, EnterAlternateScreen, Hide)?;
     enable_raw_mode()?;
 
     let res = (|| {
         loop {
-            queue!(out, MoveTo(0, 0))?;
             for ty in 0..th {
-                (0..tw).try_for_each(|tx| {
+                for tx in 0..tw {
+                    let ch = life.braille(tx, ty);
                     let age = life.max_age(tx, ty);
-                    if age > 0 {
-                        queue!(out, SetForegroundColor(color(age)))
-                    } else {
-                        queue!(out, ResetColor)
-                    }?;
-                    write!(out, "{}", life.braille(tx, ty))
-                })?;
-                queue!(out, ResetColor)?;
-                if ty < th - 1 {
-                    write!(out, "\r\n")?;
+                    let idx = ty * tw + tx;
+                    if prev[idx] != (ch, age) {
+                        prev[idx] = (ch, age);
+                        queue!(out, MoveTo(tx as u16, ty as u16))?;
+                        if age > 0 {
+                            queue!(out, SetForegroundColor(color(age)))?;
+                        } else {
+                            queue!(out, ResetColor)?;
+                        }
+                        write!(out, "{ch}")?;
+                    }
                 }
             }
             out.flush()?;
@@ -164,6 +166,7 @@ fn run(life: &mut Life) -> Result<()> {
                     Event::Resize(w, h) => {
                         (tw, th) = (w as usize, h as usize - 1);
                         *life = life.resized(tw * 2, th * 4);
+                        prev = vec![(' ', 0); tw * th].into();
                     }
                     _ => {}
                 }
