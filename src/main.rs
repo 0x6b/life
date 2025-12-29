@@ -153,7 +153,8 @@ fn run(life: &mut Life) -> Result<()> {
             }
             out.flush()?;
 
-            if poll(Duration::from_millis(life.delay))? {
+            sleep(Duration::from_millis(life.delay));
+            while poll(Duration::ZERO)? {
                 match read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
                         KeyCode::Char('q') | KeyCode::Esc => break,
