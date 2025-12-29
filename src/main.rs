@@ -1,11 +1,20 @@
+use std::{
+    io::{self, Write},
+    mem::swap,
+    process::exit,
+    time::Duration,
+};
+
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode, KeyEventKind},
     execute, queue,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
+use event::{poll, read};
+use lexopt::Error;
 use rand::{Rng, thread_rng};
-use std::{io::{self, Write}, mem::swap, time::Duration};
+use terminal::{disable_raw_mode, enable_raw_mode, size};
 
 const BRAILLE_DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
 
@@ -14,7 +23,7 @@ struct Args {
     threshold: f64,
 }
 
-fn parse_args() -> Result<Args, lexopt::Error> {
+fn parse_args() -> Result<Args, Error> {
     use lexopt::prelude::*;
     let mut seed = 0.3;
     let mut threshold = 0.05;
@@ -25,7 +34,7 @@ fn parse_args() -> Result<Args, lexopt::Error> {
             Short('t') | Long("threshold") => threshold = parser.value()?.parse()?,
             Short('h') | Long("help") => {
                 println!("Usage: life [-s|--seed <0.0-1.0>] [-t|--threshold <0.0-1.0>]");
-                std::process::exit(0);
+                exit(0);
             }
             _ => return Err(arg.unexpected()),
         }
@@ -43,7 +52,12 @@ struct Life {
 impl Life {
     fn new(width: usize, height: usize, seed: f64) -> Self {
         let n = width * height;
-        let mut life = Self { width, cells: vec![false; n], buf: vec![false; n], seed };
+        let mut life = Self {
+            width,
+            cells: vec![false; n],
+            buf: vec![false; n],
+            seed,
+        };
         life.reset();
         life
     }
@@ -80,24 +94,31 @@ impl Life {
     }
 
     fn braille(&self, tx: usize, ty: usize) -> char {
-        let code = BRAILLE_DOTS.iter().enumerate().flat_map(|(dx, col)| {
-            col.iter().enumerate().filter_map(move |(dy, &dot)| {
-                self.get(tx * 2 + dx, ty * 4 + dy).then_some(dot)
+        let code = BRAILLE_DOTS
+            .iter()
+            .enumerate()
+            .flat_map(|(dx, col)| {
+                col.iter()
+                    .enumerate()
+                    .filter_map(move |(dy, &dot)| self.get(tx * 2 + dx, ty * 4 + dy).then_some(dot))
             })
-        }).sum::<u32>();
+            .sum::<u32>();
         char::from_u32(0x2800 + code).unwrap()
     }
 }
 
 fn main() -> io::Result<()> {
-    let args = parse_args().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
-    let (tw, th) = terminal::size()?;
-    let (tw, th) = (tw as usize, th as usize - 1);
+    let args = parse_args().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        exit(1)
+    });
+    let (w, h) = size()?;
+    let (mut tw, mut th) = (w as usize, h as usize - 1);
     let mut life = Life::new(tw * 2, th * 4, args.seed);
     let mut stdout = io::stdout();
 
     execute!(stdout, EnterAlternateScreen, Hide)?;
-    terminal::enable_raw_mode()?;
+    enable_raw_mode()?;
 
     let result = (|| {
         loop {
@@ -106,23 +127,39 @@ fn main() -> io::Result<()> {
                 for tx in 0..tw {
                     write!(stdout, "{}", life.braille(tx, ty))?;
                 }
-                if ty < th - 1 { write!(stdout, "\r\n")?; }
+                if ty < th - 1 {
+                    write!(stdout, "\r\n")?;
+                }
             }
             stdout.flush()?;
 
-            if event::poll(Duration::from_millis(50))?
-                && let Event::Key(k) = event::read()?
-                && k.kind == KeyEventKind::Press
-                && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc)
-            { break; }
+            if poll(Duration::from_millis(50))? {
+                match read()? {
+                    Event::Key(k)
+                        if k.kind == KeyEventKind::Press
+                            && matches!(k.code, KeyCode::Char('q') | KeyCode::Esc) =>
+                    {
+                        break;
+                    }
+                    Event::Resize(w, h) => {
+                        let (w, h) = (w as usize, h as usize - 1);
+                        life = Life::new(w * 2, h * 4, args.seed);
+                        tw = w;
+                        th = h;
+                    }
+                    _ => {}
+                }
+            }
 
             life.step();
-            if life.alive_ratio() < args.threshold { life.reset(); }
+            if life.alive_ratio() < args.threshold {
+                life.reset();
+            }
         }
         Ok(())
     })();
 
-    terminal::disable_raw_mode()?;
+    disable_raw_mode()?;
     execute!(stdout, Show, LeaveAlternateScreen)?;
     result
 }
