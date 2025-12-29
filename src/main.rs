@@ -1,8 +1,11 @@
 use std::{
     collections::VecDeque,
+    env::current_dir,
     io::{BufRead, BufReader, Result, Write, stdout},
     mem::swap,
     process::exit,
+    result,
+    thread::spawn,
 };
 
 use crossterm::{
@@ -30,7 +33,7 @@ const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]]
 const NEIGHBORS: [(isize, isize); 8] =
     [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Style {
     fg: Option<Color>,
     bg: Option<Color>,
@@ -40,21 +43,15 @@ struct Style {
     underline: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct StyledChar {
     ch: char,
     style: Style,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct OutputLine {
     chars: Vec<StyledChar>,
-}
-
-impl OutputLine {
-    fn new() -> Self {
-        Self { chars: Vec::new() }
-    }
 }
 
 struct AnsiParser {
@@ -70,7 +67,7 @@ impl AnsiParser {
         } else {
             Style::default()
         };
-        Self { line: OutputLine::new(), style, is_stderr }
+        Self { line: OutputLine::default(), style, is_stderr }
     }
 
     fn parse(mut self, bytes: &[u8]) -> OutputLine {
@@ -195,7 +192,6 @@ struct Life {
     h: usize,
     cells: Box<[u8]>,
     buf: Box<[u8]>,
-    alive: usize,
     stale_count: usize,
 }
 
@@ -204,43 +200,26 @@ impl Life {
         Self {
             w,
             h,
-            cells: vec![0u8; w * h].into_boxed_slice(),
+            cells: vec![0; w * h].into(),
             buf: vec![0; w * h].into(),
-            alive: 0,
             stale_count: 0,
         }
     }
 
-    fn threshold(&self) -> usize {
-        self.cells.len() / 100
-    }
-
     fn randomize(&mut self) {
-        self.cells.fill(0);
-        self.alive = 0;
         let mut r = rng();
-        let target = (self.w * self.h) * 3 / 10;
-        while self.alive < target {
-            let idx = rand::Rng::random_range(&mut r, 0..self.cells.len());
-            if self.cells[idx] == 0 {
-                self.cells[idx] = 1;
-                self.alive += 1;
-            }
+        for cell in &mut *self.cells {
+            *cell = if rand::Rng::random_bool(&mut r, 0.3) { 1 } else { 0 };
         }
-    }
-
-    fn resized(&self, w: usize, h: usize) -> Self {
-        Self::new(w, h)
-    }
-
-    fn get(&self, x: usize, y: usize) -> u8 {
-        self.cells.get(y * self.w + x).copied().unwrap_or(0)
+        self.stale_count = 0;
     }
 
     fn braille_and_age(&self, tx: usize, ty: usize) -> (char, u8) {
-        let (mut bits, mut max_age) = (0u32, 0u8);
+        let mut bits = 0u32;
+        let mut max_age = 0u8;
         for i in 0..8 {
-            let age = self.get(tx * 2 + i / 4, ty * 4 + i % 4);
+            let idx = (ty * 4 + i % 4) * self.w + tx * 2 + i / 4;
+            let age = self.cells.get(idx).copied().unwrap_or(0);
             if age > 0 {
                 bits += DOTS[i / 4][i % 4];
                 max_age = max_age.max(age);
@@ -251,32 +230,24 @@ impl Life {
 
     fn step(&mut self) -> bool {
         let (w, h) = (self.w, self.h);
-        let mut alive = 0usize;
         let mut changed = 0usize;
-        self.buf.iter_mut().enumerate().for_each(|(i, cell)| {
+        for i in 0..self.buf.len() {
             let (x, y) = (i % w, i / w);
-            let mut n = 0u8;
-            for &(dx, dy) in &NEIGHBORS {
-                let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
-                if nx < w && ny < h && self.cells[ny * w + nx] > 0 {
-                    n += 1;
-                }
-            }
+            let n = NEIGHBORS
+                .iter()
+                .filter(|&&(dx, dy)| {
+                    let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+                    nx < w && ny < h && self.cells[ny * w + nx] > 0
+                })
+                .count();
             let was_alive = self.cells[i] > 0;
             let is_alive = n == 3 || (n == 2 && was_alive);
-            *cell = if is_alive {
-                alive += 1;
-                self.cells[i].saturating_add(1)
-            } else {
-                0
-            };
-            if was_alive != is_alive {
-                changed += 1;
-            }
-        });
-        self.alive = alive;
+            self.buf[i] = if is_alive { self.cells[i].saturating_add(1) } else { 0 };
+            changed += (was_alive != is_alive) as usize;
+        }
         swap(&mut self.cells, &mut self.buf);
-        if changed < self.threshold() {
+        let threshold = self.cells.len() / 100;
+        if changed < threshold {
             self.stale_count += 1;
         } else {
             self.stale_count = 0;
@@ -339,31 +310,23 @@ fn render_output_panel<W: Write>(
     width: usize,
     height: usize,
 ) -> Result<()> {
+    let start = lines.len().saturating_sub(height);
     for row in 0..height {
-        queue!(out, MoveTo(0, row as u16), ResetColor)?;
-        let line = lines.get(lines.len().saturating_sub(height) + row);
-
-        if let Some(line) = line {
-            let mut col = 0;
-            for sc in &line.chars {
-                if col >= width {
-                    break;
-                }
-                let char_width = sc.ch.width().unwrap_or(0);
-                if col + char_width > width {
-                    break;
-                }
-
-                if let Some(fg) = sc.style.fg {
-                    queue!(out, SetForegroundColor(fg))?;
-                } else {
-                    queue!(out, SetForegroundColor(Color::Reset))?;
-                }
-                if let Some(bg) = sc.style.bg {
-                    queue!(out, SetBackgroundColor(bg))?;
-                } else {
-                    queue!(out, SetBackgroundColor(Color::Reset))?;
-                }
+        queue!(out, MoveTo(0, row as u16), SetAttribute(Attribute::Reset), ResetColor)?;
+        let mut prev = Style::default();
+        let Some(line) = lines.get(start + row) else {
+            write!(out, "{:width$}", "")?;
+            continue;
+        };
+        let mut col = 0;
+        for sc in &line.chars {
+            let cw = sc.ch.width().unwrap_or(1);
+            if col + cw > width {
+                break;
+            }
+            if sc.style != prev {
+                queue!(out, SetForegroundColor(sc.style.fg.unwrap_or(Color::Reset)))?;
+                queue!(out, SetBackgroundColor(sc.style.bg.unwrap_or(Color::Reset)))?;
                 if sc.style.bold {
                     queue!(out, SetAttribute(Attribute::Bold))?;
                 }
@@ -376,21 +339,16 @@ fn render_output_panel<W: Write>(
                 if sc.style.underline {
                     queue!(out, SetAttribute(Attribute::Underlined))?;
                 }
-
-                write!(out, "{}", sc.ch)?;
-                queue!(out, SetAttribute(Attribute::Reset))?;
-                col += char_width;
+                prev = sc.style;
             }
-            for _ in col..width {
-                write!(out, " ")?;
-            }
-        } else {
-            for _ in 0..width {
-                write!(out, " ")?;
-            }
+            write!(out, "{}", sc.ch)?;
+            col += cw;
+        }
+        if col < width {
+            queue!(out, ResetColor, SetAttribute(Attribute::Reset))?;
+            write!(out, "{:w$}", "", w = width - col)?;
         }
     }
-    queue!(out, ResetColor)?;
     Ok(())
 }
 
@@ -405,18 +363,16 @@ fn render_life_panel<W: Write>(
 ) -> Result<()> {
     for ty in 0..th {
         for tx in 0..tw {
-            let (ch, age) = life.braille_and_age(tx, ty);
+            let cur = life.braille_and_age(tx, ty);
             let idx = ty * tw + tx;
-            if force || prev[idx] != (ch, age) {
-                prev[idx] = (ch, age);
-                queue!(out, MoveTo(x_offset + tx as u16, ty as u16))?;
-                if age > 0 {
-                    queue!(out, SetForegroundColor(life_color(age)))?;
-                } else {
-                    queue!(out, ResetColor)?;
-                }
-                write!(out, "{ch}")?;
+            if !force && prev[idx] == cur {
+                continue;
             }
+            prev[idx] = cur;
+            let (ch, age) = cur;
+            queue!(out, MoveTo(x_offset + tx as u16, ty as u16))?;
+            queue!(out, SetForegroundColor(if age > 0 { life_color(age) } else { Color::Reset }))?;
+            write!(out, "{ch}")?;
         }
     }
     Ok(())
@@ -425,19 +381,16 @@ fn render_life_panel<W: Write>(
 fn spawn_pty_command(
     cmd: &[String],
     tx: UnboundedSender<OutputMsg>,
-) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let pty_system = NativePtySystem::default();
-    let pair = pty_system.openpty(PtySize {
+) -> result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let pair = NativePtySystem::default().openpty(PtySize {
         rows: 24,
         cols: 80,
         pixel_width: 0,
         pixel_height: 0,
     })?;
-
     let mut command = if cmd.len() == 1 && cmd[0].contains(' ') {
         let mut c = CommandBuilder::new("sh");
-        c.arg("-c");
-        c.arg(&cmd[0]);
+        c.args(["-c", &cmd[0]]);
         c
     } else {
         let mut c = CommandBuilder::new(&cmd[0]);
@@ -445,34 +398,22 @@ fn spawn_pty_command(
         c
     };
     command.env("TERM", "xterm-256color");
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Ok(cwd) = current_dir() {
         command.cwd(cwd);
     }
 
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
-
-    let mut reader = pair.master.try_clone_reader()?;
+    let reader = pair.master.try_clone_reader()?;
     drop(pair.master);
 
-    std::thread::spawn(move || {
-        let mut buf_reader = BufReader::new(&mut reader);
-        loop {
-            let mut line = String::new();
-            match buf_reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let line = line.trim_end_matches(['\r', '\n']);
-                    let parsed = AnsiParser::new(false).parse(line.as_bytes());
-                    let _ = tx.send(OutputMsg::Line(parsed));
-                }
-                Err(_) => break,
-            }
+    spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            let _ = tx.send(OutputMsg::Line(AnsiParser::new(false).parse(line.as_bytes())));
         }
         let _ = child.wait();
         let _ = tx.send(OutputMsg::ProcessExited);
     });
-
     Ok(())
 }
 
@@ -537,37 +478,28 @@ async fn main() -> Result<()> {
                     match msg {
                         Some(OutputMsg::Line(line)) => {
                             output_lines.push_back(line);
-                            while output_lines.len() > max_lines {
-                                output_lines.pop_front();
-                            }
+                            while output_lines.len() > max_lines { output_lines.pop_front(); }
                             render_output_panel(&mut out, &output_lines, current_left_width.saturating_sub(1), current_panel_height)?;
                             out.flush()?;
                         }
-                        Some(OutputMsg::ProcessExited) => {
-                            break;
-                        }
+                        Some(OutputMsg::ProcessExited) => break,
                         None => {}
                     }
                 }
                 event = event_stream.next() => {
                     match event {
-                        Some(Ok(Event::Key(k))) if k.kind == KeyEventKind::Press => {
-                            match k.code {
-                                KeyCode::Char('q') | KeyCode::Esc => break,
-                                KeyCode::Char('r') => {
-                                    life.randomize();
-                                    force_life_redraw = true;
-                                }
-                                _ => {}
-                            }
+                        Some(Ok(Event::Key(k))) if k.kind == KeyEventKind::Press => match k.code {
+                            KeyCode::Char('q') | KeyCode::Esc => break,
+                            KeyCode::Char('r') => { life.randomize(); force_life_redraw = true; }
+                            _ => {}
                         }
                         Some(Ok(Event::Resize(w, h))) => {
                             current_left_width = w as usize * 3 / 4;
                             current_right_width = w as usize - current_left_width;
                             current_panel_height = h as usize - 1;
-                            life = life.resized(current_right_width * 2, current_panel_height * 4);
-                            life_prev = vec![(' ', 0); current_right_width * current_panel_height].into();
+                            life = Life::new(current_right_width * 2, current_panel_height * 4);
                             life.randomize();
+                            life_prev = vec![(' ', 0); current_right_width * current_panel_height].into();
                             execute!(out, Clear(ClearType::All))?;
                             force_life_redraw = true;
                         }
@@ -577,8 +509,7 @@ async fn main() -> Result<()> {
             }
         }
         Ok(())
-    }
-    .await;
+    }.await;
 
     disable_raw_mode()?;
     execute!(out, Show, LeaveAlternateScreen)?;
