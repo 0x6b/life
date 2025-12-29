@@ -196,19 +196,23 @@ struct Life {
     cells: Box<[u8]>,
     buf: Box<[u8]>,
     alive: usize,
-    threshold: f64,
+    stale_count: usize,
 }
 
 impl Life {
-    fn new(w: usize, h: usize, threshold: f64) -> Self {
+    fn new(w: usize, h: usize) -> Self {
         Self {
             w,
             h,
             cells: vec![0u8; w * h].into_boxed_slice(),
             buf: vec![0; w * h].into(),
             alive: 0,
-            threshold,
+            stale_count: 0,
         }
+    }
+
+    fn threshold(&self) -> usize {
+        self.cells.len() / 100
     }
 
     fn randomize(&mut self) {
@@ -226,11 +230,7 @@ impl Life {
     }
 
     fn resized(&self, w: usize, h: usize) -> Self {
-        Self::new(w, h, self.threshold)
-    }
-
-    fn alive_ratio(&self) -> f64 {
-        self.alive as f64 / self.cells.len() as f64
+        Self::new(w, h)
     }
 
     fn get(&self, x: usize, y: usize) -> u8 {
@@ -249,9 +249,10 @@ impl Life {
         (char::from_u32(0x2800 + bits).unwrap(), max_age)
     }
 
-    fn step(&mut self) -> f64 {
+    fn step(&mut self) -> bool {
         let (w, h) = (self.w, self.h);
         let mut alive = 0usize;
+        let mut changed = 0usize;
         self.buf.iter_mut().enumerate().for_each(|(i, cell)| {
             let (x, y) = (i % w, i / w);
             let mut n = 0u8;
@@ -261,16 +262,26 @@ impl Life {
                     n += 1;
                 }
             }
-            *cell = if n == 3 || (n == 2 && self.cells[i] > 0) {
+            let was_alive = self.cells[i] > 0;
+            let is_alive = n == 3 || (n == 2 && was_alive);
+            *cell = if is_alive {
                 alive += 1;
                 self.cells[i].saturating_add(1)
             } else {
                 0
             };
+            if was_alive != is_alive {
+                changed += 1;
+            }
         });
         self.alive = alive;
         swap(&mut self.cells, &mut self.buf);
-        self.alive_ratio()
+        if changed < self.threshold() {
+            self.stale_count += 1;
+        } else {
+            self.stale_count = 0;
+        }
+        self.stale_count >= 10
     }
 }
 
@@ -286,27 +297,23 @@ enum OutputMsg {
 
 struct Args {
     command: Vec<String>,
-    threshold: f64,
     life_delay: u64,
 }
 
 impl Args {
     fn parse() -> Result<Self> {
         use lexopt::prelude::*;
-        let mut threshold = 0.01;
         let mut life_delay = 100;
         let mut command = Vec::new();
 
         let mut p = lexopt::Parser::from_env();
         while let Some(arg) = p.next().unwrap() {
             match arg {
-                Short('t') | Long("threshold") => threshold = p.value().unwrap().parse().unwrap(),
                 Short('d') | Long("delay") => life_delay = p.value().unwrap().parse().unwrap(),
                 Short('h') | Long("help") => {
                     println!("Usage: life [OPTIONS] -- <command> [args...]");
                     println!();
                     println!("Options:");
-                    println!("  -t, --threshold <f64>  Reset threshold (default: 0.05)");
                     println!("  -d, --delay <ms>       Life update delay (default: 100)");
                     println!("  -h, --help             Show this help");
                     exit(0);
@@ -322,7 +329,7 @@ impl Args {
             exit(1);
         }
 
-        Ok(Self { command, threshold, life_delay })
+        Ok(Self { command, life_delay })
     }
 }
 
@@ -480,7 +487,7 @@ async fn main() -> Result<()> {
 
     let life_tw = right_width;
     let life_th = panel_height;
-    let mut life = Life::new(life_tw * 2, life_th * 4, args.threshold);
+    let mut life = Life::new(life_tw * 2, life_th * 4);
     let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); life_tw * life_th].into();
 
     let mut output_lines: VecDeque<OutputLine> = VecDeque::new();
@@ -509,8 +516,7 @@ async fn main() -> Result<()> {
         loop {
             select! {
                 _ = life_interval.tick() => {
-                    let ratio = life.step();
-                    if ratio < life.threshold {
+                    if life.step() {
                         life.randomize();
                         force_life_redraw = true;
                     }
