@@ -113,8 +113,8 @@ impl Life {
     }
 }
 
-fn color(age: u8) -> Color {
-    let v = 80 + age.min(24) * 7;
+const fn color(age: u8) -> Color {
+    let v = if age < 24 { 80 + age * 7 } else { 248 };
     Color::Rgb { r: v, g: v, b: v }
 }
 
