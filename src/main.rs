@@ -122,7 +122,7 @@ impl Iterator for Life {
 }
 
 const fn color(age: u8) -> Color {
-    let v = if age < 24 { 80 + age * 7 } else { 248 };
+    let v = if age < 20 { 200 - age * 4 } else { 120 };
     Color::Rgb { r: v, g: v, b: v }
 }
 
