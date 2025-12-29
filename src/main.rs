@@ -135,7 +135,6 @@ fn run(life: &mut Life) -> Result<()> {
     enable_raw_mode()?;
 
     let res = (|| {
-        loop {
             for ty in 0..th {
                 for tx in 0..tw {
                     let ch = life.braille(tx, ty);
@@ -159,7 +158,7 @@ fn run(life: &mut Life) -> Result<()> {
             while poll(Duration::ZERO)? {
                 match read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
-                        KeyCode::Char('q') | KeyCode::Esc => break,
+                        KeyCode::Char('q') | KeyCode::Esc => break 'main,
                         KeyCode::Char('r') => life.reset(),
                         _ => {}
                     },
