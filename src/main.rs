@@ -13,7 +13,7 @@ use crossterm::{
 };
 use event::{poll, read};
 use lexopt::Error;
-use rand::{Rng, thread_rng};
+use rand::{Rng, rng};
 use terminal::{disable_raw_mode, enable_raw_mode, size};
 
 const BRAILLE_DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
@@ -21,25 +21,28 @@ const BRAILLE_DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20
 struct Args {
     seed: f64,
     threshold: f64,
+    delay: u64,
 }
 
 fn parse_args() -> Result<Args, Error> {
     use lexopt::prelude::*;
     let mut seed = 0.3;
     let mut threshold = 0.05;
+    let mut delay = 100;
     let mut parser = lexopt::Parser::from_env();
     while let Some(arg) = parser.next()? {
         match arg {
             Short('s') | Long("seed") => seed = parser.value()?.parse()?,
             Short('t') | Long("threshold") => threshold = parser.value()?.parse()?,
+            Short('d') | Long("delay") => delay = parser.value()?.parse()?,
             Short('h') | Long("help") => {
-                println!("Usage: life [-s|--seed <0.0-1.0>] [-t|--threshold <0.0-1.0>]");
+                println!("Usage: life [-s|--seed <0.0-1.0>] [-t|--threshold <0.0-1.0>] [-d|--delay <ms>]");
                 exit(0);
             }
             _ => return Err(arg.unexpected()),
         }
     }
-    Ok(Args { seed, threshold })
+    Ok(Args { seed, threshold, delay })
 }
 
 struct Life {
@@ -63,8 +66,8 @@ impl Life {
     }
 
     fn reset(&mut self) {
-        let mut rng = thread_rng();
-        self.cells.iter_mut().for_each(|c| *c = rng.gen_bool(self.seed));
+        let mut r = rng();
+        self.cells.iter_mut().for_each(|c| *c = r.random_bool(self.seed));
     }
 
     fn alive_ratio(&self) -> f64 {
@@ -133,7 +136,7 @@ fn main() -> io::Result<()> {
             }
             stdout.flush()?;
 
-            if poll(Duration::from_millis(50))? {
+            if poll(Duration::from_millis(args.delay))? {
                 match read()? {
                     Event::Key(k)
                         if k.kind == KeyEventKind::Press
