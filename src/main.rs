@@ -25,6 +25,7 @@ struct Life {
     w: usize,
     cells: Box<[u8]>,
     buf: Box<[u8]>,
+    alive: usize,
     seed: f64,
     threshold: f64,
     delay: u64,
@@ -33,49 +34,51 @@ struct Life {
 impl Life {
     fn new(w: usize, h: usize, seed: f64, threshold: f64, delay: u64) -> Self {
         let mut cells = vec![0u8; w * h].into_boxed_slice();
-        Self::fill_random(&mut cells, seed);
+        let alive = Self::fill_random(&mut cells, seed);
         Self {
             w,
             cells,
             buf: vec![0; w * h].into(),
+            alive,
             seed,
             threshold,
             delay,
         }
     }
 
-    fn fill_random(cells: &mut [u8], seed: f64) {
+    fn fill_random(cells: &mut [u8], seed: f64) -> usize {
         let mut r = rng();
-        cells.iter_mut().for_each(|c| *c = rand::Rng::random_bool(&mut r, seed) as u8);
+        let mut alive = 0;
+        cells.iter_mut().for_each(|c| {
+            let v = rand::Rng::random_bool(&mut r, seed) as u8;
+            alive += v as usize;
+            *c = v;
+        });
+        alive
     }
 
     fn resized(&self, w: usize, h: usize) -> Self {
         Self::new(w, h, self.seed, self.threshold, self.delay)
     }
     fn reset(&mut self) {
-        Self::fill_random(&mut self.cells, self.seed);
+        self.alive = Self::fill_random(&mut self.cells, self.seed);
     }
     fn alive_ratio(&self) -> f64 {
-        self.cells.iter().filter(|&&c| c > 0).count() as f64 / self.cells.len() as f64
+        self.alive as f64 / self.cells.len() as f64
     }
     fn get(&self, x: usize, y: usize) -> u8 {
         self.cells.get(y * self.w + x).copied().unwrap_or(0)
     }
-    fn max_age(&self, tx: usize, ty: usize) -> u8 {
-        (0..8)
-            .map(|i| self.get(tx * 2 + i / 4, ty * 4 + i % 4))
-            .max()
-            .unwrap()
-    }
-    fn braille(&self, tx: usize, ty: usize) -> char {
-        char::from_u32(
-            0x2800
-                + (0..8)
-                    .filter(|&i| self.get(tx * 2 + i / 4, ty * 4 + i % 4) > 0)
-                    .map(|i| DOTS[i / 4][i % 4])
-                    .sum::<u32>(),
-        )
-        .unwrap()
+    fn braille_and_age(&self, tx: usize, ty: usize) -> (char, u8) {
+        let (mut bits, mut max_age) = (0u32, 0u8);
+        for i in 0..8 {
+            let age = self.get(tx * 2 + i / 4, ty * 4 + i % 4);
+            if age > 0 {
+                bits += DOTS[i / 4][i % 4];
+                max_age = max_age.max(age);
+            }
+        }
+        (char::from_u32(0x2800 + bits).unwrap(), max_age)
     }
 
     fn from_args() -> Result<Self> {
@@ -103,21 +106,24 @@ impl Iterator for Life {
     type Item = f64;
     fn next(&mut self) -> Option<Self::Item> {
         let (w, h) = (self.w, self.cells.len() / self.w);
+        let mut alive = 0usize;
         self.buf.iter_mut().enumerate().for_each(|(i, cell)| {
             let (x, y) = (i % w, i / w);
-            let n = NEIGHBORS
-                .iter()
-                .filter(|&&(dx, dy)| {
-                    let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
-                    nx < w && ny < h && self.cells[ny * w + nx] > 0
-                })
-                .count();
+            let mut n = 0u8;
+            for &(dx, dy) in &NEIGHBORS {
+                let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+                if nx < w && ny < h && self.cells[ny * w + nx] > 0 {
+                    n += 1;
+                }
+            }
             *cell = if n == 3 || (n == 2 && self.cells[i] > 0) {
+                alive += 1;
                 self.cells[i].saturating_add(1)
             } else {
                 0
             };
         });
+        self.alive = alive;
         swap(&mut self.cells, &mut self.buf);
         Some(self.alive_ratio())
     }
@@ -140,8 +146,7 @@ fn run(life: &mut Life) -> Result<()> {
         'main: loop {
             for ty in 0..th {
                 for tx in 0..tw {
-                    let ch = life.braille(tx, ty);
-                    let age = life.max_age(tx, ty);
+                    let (ch, age) = life.braille_and_age(tx, ty);
                     let idx = ty * tw + tx;
                     if prev[idx] != (ch, age) {
                         prev[idx] = (ch, age);
