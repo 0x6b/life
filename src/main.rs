@@ -281,7 +281,7 @@ const fn life_color(age: u8) -> Color {
 
 enum OutputMsg {
     Line(OutputLine),
-    ProcessExited(i32),
+    ProcessExited,
 }
 
 struct Args {
@@ -462,9 +462,8 @@ fn spawn_pty_command(
                 Err(_) => break,
             }
         }
-        let status = child.wait().ok();
-        let code = status.map(|s| s.exit_code() as i32).unwrap_or(-1);
-        let _ = tx.send(OutputMsg::ProcessExited(code));
+        let _ = child.wait();
+        let _ = tx.send(OutputMsg::ProcessExited);
     });
 
     Ok(())
@@ -538,23 +537,8 @@ async fn main() -> Result<()> {
                             render_output_panel(&mut out, &output_lines, current_left_width.saturating_sub(1), current_panel_height)?;
                             out.flush()?;
                         }
-                        Some(OutputMsg::ProcessExited(code)) => {
-                            let msg = format!("Process exited with code {code}");
-                            let mut line = OutputLine::new();
-                            let style = if code == 0 {
-                                Style { fg: Some(Color::Green), ..Style::default() }
-                            } else {
-                                Style { fg: Some(Color::Red), ..Style::default() }
-                            };
-                            for ch in msg.chars() {
-                                line.chars.push(StyledChar { ch, style });
-                            }
-                            output_lines.push_back(line);
-                            while output_lines.len() > max_lines {
-                                output_lines.pop_front();
-                            }
-                            render_output_panel(&mut out, &output_lines, current_left_width.saturating_sub(1), current_panel_height)?;
-                            out.flush()?;
+                        Some(OutputMsg::ProcessExited) => {
+                            break;
                         }
                         None => {}
                     }
