@@ -83,6 +83,7 @@ struct Life {
     cells: Box<[u8]>,
     buf: Box<[u8]>,
     stale: usize,
+    generation: usize,
 }
 
 impl Life {
@@ -94,6 +95,7 @@ impl Life {
             cells: vec![0; n].into(),
             buf: vec![0; n].into(),
             stale: 0,
+            generation: 0,
         }
     }
 
@@ -103,6 +105,7 @@ impl Life {
             *c = r.random_bool(0.3) as u8;
         }
         self.stale = 0;
+        self.generation = 0;
     }
 
     fn braille(&self, tx: usize, ty: usize) -> (char, u8) {
@@ -137,6 +140,7 @@ impl Life {
             }
         }
         swap(&mut self.cells, &mut self.buf);
+        self.generation += 1;
         self.stale = if changed < self.cells.len() / 33 { self.stale + 1 } else { 0 };
         self.stale > 50
     }
@@ -261,7 +265,7 @@ fn render_term<W: Write, T: EventListener>(
     Ok(())
 }
 
-fn render_border<W: Write>(out: &mut W, x: u16, w: usize, h: usize) -> Result<()> {
+fn render_border<W: Write>(out: &mut W, x: u16, w: usize, h: usize, generation: usize) -> Result<()> {
     queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
     queue!(out, MoveTo(x, 0))?;
     write!(out, "╭{}╮", "─".repeat(w))?;
@@ -272,7 +276,9 @@ fn render_border<W: Write>(out: &mut W, x: u16, w: usize, h: usize) -> Result<()
         write!(out, "│")?;
     }
     queue!(out, MoveTo(x, h as u16 - 1))?;
-    write!(out, "╰{}╯", "─".repeat(w))?;
+    let gen_str = format!(" {} ", generation);
+    let dashes = w.saturating_sub(gen_str.len());
+    write!(out, "╰{}{}╯", "─".repeat(dashes), gen_str)?;
     queue!(out, ResetColor)?;
     Ok(())
 }
@@ -305,6 +311,15 @@ fn render_life<W: Write>(
     Ok(())
 }
 
+fn render_status<W: Write>(out: &mut W, x: u16, y: u16, w: usize, cmd: &str) -> Result<()> {
+    queue!(out, SetForegroundColor(Color::Rgb { r: 100, g: 100, b: 100 }))?;
+    queue!(out, MoveTo(x, y))?;
+    let cmd_display: String = cmd.chars().take(w + 2).collect();
+    write!(out, "{:<w$}", cmd_display, w = w + 2)?;
+    queue!(out, ResetColor)?;
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     match run().await {
@@ -315,10 +330,11 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<i32> {
     let args = Args::parse();
+    let cmd_name = args.cmd.join(" ");
     let (tw, th) = size()?;
     let (mut lw, mut rw, mut ph) =
         (tw as usize * 3 / 4, tw as usize - tw as usize * 3 / 4, th as usize);
-    let (mut life_w, mut life_h) = (rw.saturating_sub(2), ph.saturating_sub(2));
+    let (mut box_h, mut life_w, mut life_h) = (ph.saturating_sub(1), rw.saturating_sub(2), ph.saturating_sub(3));
 
     let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
@@ -368,8 +384,9 @@ async fn run() -> Result<i32> {
         select! {
             _ = life_tick.tick() => {
                 if life.step() { life.randomize(); redraw = true; }
-                render_border(&mut out, lw as u16, life_w, ph)?;
+                render_border(&mut out, lw as u16, life_w, box_h, life.generation)?;
                 render_life(&mut out, &life, &mut prev, lw as u16, life_w, life_h, redraw)?;
+                render_status(&mut out, lw as u16, box_h as u16, life_w, &cmd_name)?;
                 redraw = false;
                 out.flush()?;
             }
@@ -390,8 +407,9 @@ async fn run() -> Result<i32> {
                             lw = w as usize * 3 / 4;
                             rw = w as usize - lw;
                             ph = h as usize;
+                            box_h = ph.saturating_sub(1);
                             life_w = rw.saturating_sub(2);
-                            life_h = ph.saturating_sub(2);
+                            life_h = ph.saturating_sub(3);
                             let win = WindowSize { num_cols: lw as u16, num_lines: ph as u16, cell_width: 1, cell_height: 1 };
                             let _ = tx.send(Msg::Resize(win));
                             term.lock().resize(TermSize::new(lw, ph));
