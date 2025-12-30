@@ -39,9 +39,10 @@ impl Life {
 
     pub fn randomize(&mut self) {
         let mut r = rng();
-        for cell in &mut *self.cells.cells {
-            *cell = CellAge::from_bool(r.random_bool(0.3));
-        }
+        self.cells
+            .cells
+            .iter_mut()
+            .for_each(|cell| *cell = r.random_bool(0.3).into());
         self.staleness.reset();
         self.generation = 0;
     }

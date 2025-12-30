@@ -40,11 +40,12 @@ bitflags! {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct LifeStepper(u8);
 
 impl LifeStepper {
     pub fn new() -> Self {
-        Self(0)
+        Self::default()
     }
 
     pub fn tick(&mut self) -> bool {

@@ -1,5 +1,6 @@
 use alacritty_terminal::vte::ansi::Rgb;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OscColorKind {
     Foreground,
     Background,

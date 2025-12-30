@@ -1,6 +1,6 @@
 use alacritty_terminal::vte::ansi::Rgb;
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct ColorDefaults {
     pub fg: Rgb,
     pub bg: Rgb,
