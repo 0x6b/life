@@ -1,4 +1,5 @@
 mod args;
+mod color;
 mod color_probe;
 mod life;
 mod render;

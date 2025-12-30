@@ -7,7 +7,7 @@ use alacritty_terminal::vte::ansi::Rgb;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use polling::{Event, Events, Poller};
 
-use crate::term::ColorDefaults;
+use crate::color::ColorDefaults;
 
 #[derive(Default)]
 struct ProbeColors {
