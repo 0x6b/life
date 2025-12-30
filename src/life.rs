@@ -28,6 +28,12 @@ impl Life {
         }
     }
 
+    pub fn new_randomized(w: usize, h: usize) -> Self {
+        let mut life = Self::new(w, h);
+        life.randomize();
+        life
+    }
+
     pub fn randomize(&mut self) {
         let mut r = rng();
         for c in &mut *self.cells {
