@@ -8,7 +8,7 @@ use alacritty_terminal::{
     vte::ansi::{Color as VteColor, NamedColor},
 };
 use crossterm::{
-    cursor::{MoveTo, SetCursorStyle},
+    cursor::MoveTo,
     queue,
     style::{Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
 };
@@ -143,17 +143,10 @@ pub fn render_term<W: Write, T: EventListener>(
             queue!(out, SetAttribute(Attribute::Reset), ResetColor)?;
         }
     }
-    queue!(out, MoveTo(cursor.column.0 as u16, cursor.line.0 as u16), SetCursorStyle::SteadyBar)?;
     Ok(())
 }
 
-pub fn render_border<W: Write>(
-    out: &mut W,
-    x: u16,
-    w: usize,
-    h: usize,
-    generation: usize,
-) -> Result<()> {
+pub fn render_border_frame<W: Write>(out: &mut W, x: u16, w: usize, h: usize) -> Result<()> {
     queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
     queue!(out, MoveTo(x, 0))?;
     write!(out, "╭{}╮", "─".repeat(w))?;
@@ -163,10 +156,26 @@ pub fn render_border<W: Write>(
         queue!(out, MoveTo(x + w as u16 + 1, y as u16))?;
         write!(out, "│")?;
     }
+    queue!(out, ResetColor)?;
+    Ok(())
+}
+
+pub fn render_border_footer<W: Write>(
+    out: &mut W,
+    x: u16,
+    w: usize,
+    h: usize,
+    generation: usize,
+) -> Result<()> {
     queue!(out, MoveTo(x, h as u16 - 1))?;
     let gen_str = format!(" {generation} ");
     let dashes = w.saturating_sub(gen_str.len());
-    write!(out, "╰{}{gen_str}╯", "─".repeat(dashes))?;
+    queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
+    write!(out, "╰{}", "─".repeat(dashes))?;
+    queue!(out, SetForegroundColor(Color::Rgb { r: 100, g: 100, b: 100 }))?;
+    write!(out, "{gen_str}")?;
+    queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
+    write!(out, "╯")?;
     queue!(out, ResetColor)?;
     Ok(())
 }
@@ -202,7 +211,8 @@ pub fn render_life<W: Write>(
 pub fn render_status<W: Write>(out: &mut W, x: u16, y: u16, w: usize, cmd: &str) -> Result<()> {
     queue!(out, SetForegroundColor(Color::Rgb { r: 100, g: 100, b: 100 }))?;
     queue!(out, MoveTo(x, y))?;
-    let cmd_display: String = cmd.chars().take(w + 2).collect();
+    let mut cmd_display: String = cmd.chars().take(w).collect();
+    cmd_display.push_str("  ");
     write!(out, "{cmd_display:>w$}", w = w + 2)?;
     queue!(out, ResetColor)?;
     Ok(())

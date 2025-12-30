@@ -21,18 +21,20 @@ use alacritty_terminal::{
 };
 use args::Args;
 use crossterm::{
-    cursor::{Hide, Show},
+    cursor::{Hide, MoveTo, SetCursorStyle, Show},
     event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
     execute, queue,
     terminal::{Clear, ClearType, size},
 };
 use futures::StreamExt;
 use life::Life;
-use render::{TermCell, render_border, render_life, render_status, render_term};
+use render::{
+    TermCell, render_border_footer, render_border_frame, render_life, render_status, render_term,
+};
 use term::{Listener, TermGuard};
 use tokio::{
     select,
-    time::{Duration, interval},
+    time::{Duration, sleep},
 };
 
 #[tokio::main(flavor = "current_thread")]
@@ -91,14 +93,17 @@ async fn run() -> Result<i32> {
     listener.set_channel(tx.clone());
     spawn(move || el.spawn().join());
 
-    let mut tick = interval(Duration::from_millis(args.delay));
+    let focused_delay = Duration::from_millis(args.delay);
+    let unfocused_delay = Duration::from_millis(args.delay.saturating_mul(5));
     let mut events = EventStream::new();
     let mut redraw = true;
     let mut life_step = 0u8;
+    let mut frame_dirty = true;
+    let mut focused = true;
 
     loop {
         select! {
-            _ = tick.tick() => {
+            _ = sleep(if focused { focused_delay } else { unfocused_delay }) => {
                 if listener.exited.load(Ordering::Relaxed) { break; }
                 let term_dirty = listener.term_dirty.swap(false, Ordering::Relaxed);
                 let mut life_dirty = false;
@@ -118,10 +123,28 @@ async fn run() -> Result<i32> {
                         render_term(&mut out, &term.lock(), &mut term_prev, lw, ph, redraw)?;
                     }
                     if draw_life {
-                        render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
-                        render_life(&mut out, &life, &mut life_prev, lw as u16 + 1, life_w, life_h, redraw)?;
-                        render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
+                        if frame_dirty {
+                            render_border_frame(&mut out, lw as u16 + 1, life_w, box_h)?;
+                            render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
+                            frame_dirty = false;
+                        }
+                        render_border_footer(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
+                        render_life(
+                            &mut out,
+                            &life,
+                            &mut life_prev,
+                            lw as u16 + 1,
+                            life_w,
+                            life_h,
+                            redraw,
+                        )?;
                     }
+                    let cursor = term.lock().grid().cursor.point;
+                    queue!(
+                        out,
+                        MoveTo(cursor.column.0 as u16, cursor.line.0 as u16),
+                        SetCursorStyle::SteadyBar
+                    )?;
                     queue!(out, Show)?;
                     redraw = false;
                     out.flush()?;
@@ -176,6 +199,14 @@ async fn run() -> Result<i32> {
                             term_prev = vec![TermCell::default(); lw * ph].into();
                             execute!(out, Clear(ClearType::All))?;
                             redraw = true;
+                            frame_dirty = true;
+                        }
+                        CtEvent::FocusGained => {
+                            focused = true;
+                            redraw = true;
+                        }
+                        CtEvent::FocusLost => {
+                            focused = false;
                         }
                         _ => {}
                     }
