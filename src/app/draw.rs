@@ -7,23 +7,27 @@ use crossterm::{
 
 use super::{App, state::DirtyFlags};
 use crate::render::{
-    palette_changed, render_border_footer, render_border_frame, render_life, render_status,
-    render_term,
+    RenderMode, palette_changed, render_border_footer, render_border_frame, render_life,
+    render_status, render_term,
 };
 
 impl App {
     pub fn draw(&mut self, life_dirty: bool) -> Result<()> {
-        let force = self.dirty.contains(DirtyFlags::REDRAW);
-        let draw_term = force || self.dirty.contains(DirtyFlags::TERM);
-        let draw_life = force || life_dirty;
+        let mode = if self.dirty.contains(DirtyFlags::REDRAW) {
+            RenderMode::FORCE
+        } else {
+            RenderMode::NORMAL
+        };
+        let draw_term = mode == RenderMode::FORCE || self.dirty.contains(DirtyFlags::TERM);
+        let draw_life = mode == RenderMode::FORCE || life_dirty;
 
         queue!(self.out, Hide)?;
 
         if draw_term {
-            self.draw_term(force)?;
+            self.draw_term(mode)?;
         }
         if draw_life {
-            self.draw_life(force)?;
+            self.draw_life(mode)?;
         }
 
         let cursor = self.term.lock().grid().cursor.point;
@@ -38,18 +42,18 @@ impl App {
         self.out.flush()
     }
 
-    fn draw_term(&mut self, force: bool) -> Result<()> {
+    fn draw_term(&mut self, mode: RenderMode) -> Result<()> {
         render_term(
             &mut self.out,
             &self.term.lock(),
             &mut self.term_prev,
             self.layout.term_w,
             self.layout.term_h,
-            force,
+            mode,
         )
     }
 
-    fn draw_life(&mut self, force: bool) -> Result<()> {
+    fn draw_life(&mut self, mode: RenderMode) -> Result<()> {
         if self.dirty.contains(DirtyFlags::BORDER) {
             render_border_frame(
                 &mut self.out,
@@ -82,7 +86,7 @@ impl App {
             self.layout.life_x(),
             self.layout.life_w,
             self.layout.life_h,
-            force,
+            mode,
         )
     }
 

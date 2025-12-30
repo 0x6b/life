@@ -8,7 +8,12 @@ use crossterm::{
 };
 
 use super::{App, state::DirtyFlags};
-use crate::{input::encode_key, layout::Layout, life::{BrailleCell, Life}, render::TermCell};
+use crate::{
+    input::encode_key,
+    layout::Layout,
+    life::{BrailleCell, Life},
+    render::TermCell,
+};
 
 impl App {
     pub fn on_event(&mut self, ev: Event) -> Result<bool> {
@@ -63,7 +68,8 @@ impl App {
             .resize(TermSize::new(self.layout.term_w, self.layout.term_h));
 
         self.life = Life::new_randomized(self.layout.life_cell_w(), self.layout.life_cell_h());
-        self.life_prev = vec![BrailleCell::default(); self.layout.life_w * self.layout.life_h].into();
+        self.life_prev =
+            vec![BrailleCell::default(); self.layout.life_w * self.layout.life_h].into();
         self.term_prev = vec![TermCell::default(); self.layout.term_w * self.layout.term_h].into();
 
         execute!(self.out, Clear(ClearType::All))?;

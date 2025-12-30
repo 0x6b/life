@@ -6,6 +6,7 @@ use crossterm::{
     style::{Color, ResetColor, SetForegroundColor},
 };
 
+use super::RenderMode;
 use crate::life::{BrailleCell, Generation, Life};
 
 impl BrailleCell {
@@ -68,21 +69,17 @@ pub fn render_life<W: Write>(
     x: u16,
     tw: usize,
     th: usize,
-    force: bool,
+    mode: RenderMode,
 ) -> Result<()> {
     for ty in 0..th {
         let row = &mut prev[ty * tw..][..tw];
         for (tx, p) in row.iter_mut().enumerate() {
             let cur = life.braille(tx, ty);
-            if !force && *p == cur {
+            if !mode.should_render(p, &cur) {
                 continue;
             }
             *p = cur;
-            queue!(
-                out,
-                MoveTo(x + tx as u16 + 1, ty as u16 + 1),
-                SetForegroundColor(cur.color())
-            )?;
+            queue!(out, MoveTo(x + tx as u16 + 1, ty as u16 + 1), SetForegroundColor(cur.color()))?;
             write!(out, "{}", cur.ch)?;
         }
     }

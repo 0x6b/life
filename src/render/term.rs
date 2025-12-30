@@ -17,7 +17,10 @@ use crossterm::{
     style::{Attribute, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
 };
 
-use super::cell::{CellStyle, TermCell};
+use super::{
+    RenderMode,
+    cell::{CellStyle, TermCell},
+};
 use crate::color::vte_to_crossterm;
 
 pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
@@ -39,7 +42,7 @@ pub fn render_term<W: Write, T: EventListener>(
     prev: &mut [TermCell],
     w: usize,
     h: usize,
-    force: bool,
+    mode: RenderMode,
 ) -> Result<()> {
     let grid = term.grid();
     let colors = term.colors();
@@ -49,14 +52,11 @@ pub fn render_term<W: Write, T: EventListener>(
         let line = if line.0 < grid.screen_lines() as i32 { Some(&grid[line]) } else { None };
 
         for col in 0..w {
-            let cur = build_cell(line, col, grid.columns(), colors);
-            let idx = row * w + col;
-
-            if cur.is_none() {
+            let Some(cur) = build_cell(line, col, grid.columns(), colors) else {
                 continue;
-            }
-            let cur = cur.unwrap();
-            if !force && prev[idx] == cur {
+            };
+            let idx = row * w + col;
+            if !mode.should_render(&prev[idx], &cur) {
                 continue;
             }
 
