@@ -44,7 +44,7 @@ impl App {
             }
             _ => {
                 if let Some(bytes) = encode_key(&k) {
-                    let _ = self.tx.send(Msg::Input(bytes.into()));
+                    let _ = self.tx.send(Msg::Input(bytes.into_owned().into()));
                 }
                 Ok(false)
             }
