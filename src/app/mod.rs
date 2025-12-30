@@ -18,7 +18,7 @@ use tokio::{select, time::sleep};
 
 use crate::{
     layout::Layout,
-    life::Life,
+    life::{BrailleCell, Life},
     render::TermCell,
     term::{TermGuard, TermListener},
 };
@@ -35,7 +35,7 @@ pub struct App {
     events: EventStream,
 
     life: Life,
-    life_prev: Box<[(char, u8)]>,
+    life_prev: Box<[BrailleCell]>,
     term_prev: Box<[TermCell]>,
     palette_prev: Box<[Option<Rgb>]>,
 

@@ -14,6 +14,18 @@ const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]]
 const NEIGHBORS: [(isize, isize); 8] =
     [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BrailleCell {
+    pub ch: char,
+    pub age: u8,
+}
+
+impl BrailleCell {
+    pub fn is_empty(self) -> bool {
+        self.age == 0
+    }
+}
+
 pub struct Life {
     cells: Grid2D,
     buf: Grid2D,
@@ -47,7 +59,7 @@ impl Life {
         self.generation = Generation::default();
     }
 
-    pub fn braille(&self, tx: usize, ty: usize) -> (char, u8) {
+    pub fn braille(&self, tx: usize, ty: usize) -> BrailleCell {
         let (bits, age) = (0..8).fold((0u32, 0u8), |(bits, age), i| {
             let x = tx * 2 + i / 4;
             let y = ty * 4 + i % 4;
@@ -57,7 +69,7 @@ impl Life {
                 .map(|cell| (bits + DOTS[i / 4][i % 4], age.max(cell.age())))
                 .unwrap_or((bits, age))
         });
-        (char::from_u32(0x2800 + bits).unwrap(), age)
+        BrailleCell { ch: char::from_u32(0x2800 + bits).unwrap(), age }
     }
 
     pub fn step(&mut self) -> StepOutcome {

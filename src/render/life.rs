@@ -6,20 +6,25 @@ use crossterm::{
     style::{Color, ResetColor, SetForegroundColor},
 };
 
-use crate::life::{Generation, Life};
+use crate::life::{BrailleCell, Generation, Life};
 
-fn life_color(age: u8) -> Color {
-    let v = match age {
-        1 => 255,
-        2 => 220,
-        3 => 190,
-        4 => 160,
-        5..=10 => 130,
-        11..=20 => 100,
-        21..=50 => 70,
-        _ => 50,
-    };
-    Color::Rgb { r: v, g: v, b: v }
+impl BrailleCell {
+    fn color(self) -> Color {
+        if self.is_empty() {
+            return Color::Reset;
+        }
+        let v = match self.age {
+            1 => 255,
+            2 => 220,
+            3 => 190,
+            4 => 160,
+            5..=10 => 130,
+            11..=20 => 100,
+            21..=50 => 70,
+            _ => 50,
+        };
+        Color::Rgb { r: v, g: v, b: v }
+    }
 }
 
 pub fn render_border_frame<W: Write>(out: &mut W, x: u16, w: usize, h: usize) -> Result<()> {
@@ -59,7 +64,7 @@ pub fn render_border_footer<W: Write>(
 pub fn render_life<W: Write>(
     out: &mut W,
     life: &Life,
-    prev: &mut [(char, u8)],
+    prev: &mut [BrailleCell],
     x: u16,
     tw: usize,
     th: usize,
@@ -76,9 +81,9 @@ pub fn render_life<W: Write>(
             queue!(
                 out,
                 MoveTo(x + tx as u16 + 1, ty as u16 + 1),
-                SetForegroundColor(if cur.1 > 0 { life_color(cur.1) } else { Color::Reset })
+                SetForegroundColor(cur.color())
             )?;
-            write!(out, "{}", cur.0)?;
+            write!(out, "{}", cur.ch)?;
         }
     }
     Ok(())

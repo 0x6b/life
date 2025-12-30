@@ -24,7 +24,7 @@ use crate::{
     args::Args,
     color::ColorProbe,
     layout::Layout,
-    life::Life,
+    life::{BrailleCell, Life},
     render::TermCell,
     term::{TermGuard, TermListener},
 };
@@ -37,7 +37,7 @@ impl App {
         let layout = Layout::from_size(tw, th);
 
         let life = Life::new_randomized(layout.life_cell_w(), layout.life_cell_h());
-        let life_prev = vec![(' ', 0); layout.life_w * layout.life_h].into();
+        let life_prev = vec![BrailleCell::default(); layout.life_w * layout.life_h].into();
         let term_prev = vec![TermCell::default(); layout.term_w * layout.term_h].into();
         let palette_prev = vec![None; COUNT].into();
 
