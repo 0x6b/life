@@ -156,7 +156,10 @@ impl ColorProbe {
     }
 
     fn finish(self) -> ProbeResult {
-        ProbeResult { defaults: self.colors.into_defaults(), buffered_input: self.buffer }
+        ProbeResult {
+            defaults: self.colors.into_defaults(),
+            buffered_input: self.buffer,
+        }
     }
 
     fn parse_rgb_component(value: &str) -> Option<u8> {
@@ -199,7 +202,8 @@ impl ColorProbe {
                         content_end = Some(j);
                         break;
                     }
-                    if self.buffer[j] == 0x1b && j + 1 < self.buffer.len()
+                    if self.buffer[j] == 0x1b
+                        && j + 1 < self.buffer.len()
                         && self.buffer[j + 1] == b'\\'
                     {
                         end = Some(j + 2);
@@ -247,7 +251,8 @@ impl ColorProbe {
                 let mut complete = false;
                 while j < self.buffer.len() {
                     if self.buffer[j] == 0x07
-                        || (self.buffer[j] == 0x1b && j + 1 < self.buffer.len()
+                        || (self.buffer[j] == 0x1b
+                            && j + 1 < self.buffer.len()
                             && self.buffer[j + 1] == b'\\')
                     {
                         complete = true;

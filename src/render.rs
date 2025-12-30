@@ -1,10 +1,17 @@
-use std::io::{Result, Write};
+use std::{
+    io::{Result, Write},
+    mem::swap,
+};
 
 use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
     index::{Column, Line},
-    term::{Term, cell::Flags, color::{COUNT, Colors}},
+    term::{
+        Term,
+        cell::Flags,
+        color::{COUNT, Colors},
+    },
     vte::ansi::{Color as VteColor, NamedColor, Rgb},
 };
 use crossterm::{
@@ -56,8 +63,7 @@ impl<'a> VteColorRef<'a> {
 impl<'a> From<VteColorRef<'a>> for Color {
     fn from(input: VteColorRef<'a>) -> Self {
         let palette_color = |named: NamedColor| {
-            input
-                .palette[named]
+            input.palette[named]
                 .as_ref()
                 .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
         };
@@ -67,36 +73,36 @@ impl<'a> From<VteColorRef<'a>> for Color {
                     return color;
                 }
                 match n {
-                NamedColor::Black => Color::Black,
-                NamedColor::Red => Color::DarkRed,
-                NamedColor::Green => Color::DarkGreen,
-                NamedColor::Yellow => Color::DarkYellow,
-                NamedColor::Blue => Color::DarkBlue,
-                NamedColor::Magenta => Color::DarkMagenta,
-                NamedColor::Cyan => Color::DarkCyan,
-                NamedColor::White => Color::Grey,
-                NamedColor::BrightBlack => Color::DarkGrey,
-                NamedColor::BrightRed => Color::Red,
-                NamedColor::BrightGreen => Color::Green,
-                NamedColor::BrightYellow => Color::Yellow,
-                NamedColor::BrightBlue => Color::Blue,
-                NamedColor::BrightMagenta => Color::Magenta,
-                NamedColor::BrightCyan => Color::Cyan,
-                NamedColor::BrightWhite => Color::White,
-                NamedColor::DimBlack => Color::Black,
-                NamedColor::DimRed => Color::DarkRed,
-                NamedColor::DimGreen => Color::DarkGreen,
-                NamedColor::DimYellow => Color::DarkYellow,
-                NamedColor::DimBlue => Color::DarkBlue,
-                NamedColor::DimMagenta => Color::DarkMagenta,
-                NamedColor::DimCyan => Color::DarkCyan,
-                NamedColor::DimWhite => Color::DarkGrey,
-                NamedColor::Foreground
-                | NamedColor::Background
-                | NamedColor::Cursor
-                | NamedColor::BrightForeground
-                | NamedColor::DimForeground => Color::Reset,
-            }
+                    NamedColor::Black => Color::Black,
+                    NamedColor::Red => Color::DarkRed,
+                    NamedColor::Green => Color::DarkGreen,
+                    NamedColor::Yellow => Color::DarkYellow,
+                    NamedColor::Blue => Color::DarkBlue,
+                    NamedColor::Magenta => Color::DarkMagenta,
+                    NamedColor::Cyan => Color::DarkCyan,
+                    NamedColor::White => Color::Grey,
+                    NamedColor::BrightBlack => Color::DarkGrey,
+                    NamedColor::BrightRed => Color::Red,
+                    NamedColor::BrightGreen => Color::Green,
+                    NamedColor::BrightYellow => Color::Yellow,
+                    NamedColor::BrightBlue => Color::Blue,
+                    NamedColor::BrightMagenta => Color::Magenta,
+                    NamedColor::BrightCyan => Color::Cyan,
+                    NamedColor::BrightWhite => Color::White,
+                    NamedColor::DimBlack => Color::Black,
+                    NamedColor::DimRed => Color::DarkRed,
+                    NamedColor::DimGreen => Color::DarkGreen,
+                    NamedColor::DimYellow => Color::DarkYellow,
+                    NamedColor::DimBlue => Color::DarkBlue,
+                    NamedColor::DimMagenta => Color::DarkMagenta,
+                    NamedColor::DimCyan => Color::DarkCyan,
+                    NamedColor::DimWhite => Color::DarkGrey,
+                    NamedColor::Foreground
+                    | NamedColor::Background
+                    | NamedColor::Cursor
+                    | NamedColor::BrightForeground
+                    | NamedColor::DimForeground => Color::Reset,
+                }
             }
             VteColor::Spec(rgb) => Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b },
             VteColor::Indexed(i) => input.palette[i as usize]
@@ -117,7 +123,12 @@ pub struct TermCell {
 
 impl Default for TermCell {
     fn default() -> Self {
-        Self { c: ' ', fg: Color::Reset, bg: Color::Reset, flags: 0 }
+        Self {
+            c: ' ',
+            fg: Color::Reset,
+            bg: Color::Reset,
+            flags: 0,
+        }
     }
 }
 
@@ -146,7 +157,7 @@ pub fn render_term<W: Write, T: EventListener>(
                     let mut fg = Color::from(VteColorRef::new(cell.fg, colors));
                     let mut bg = Color::from(VteColorRef::new(cell.bg, colors));
                     if cell.flags.contains(Flags::INVERSE) {
-                        std::mem::swap(&mut fg, &mut bg);
+                        swap(&mut fg, &mut bg);
                     }
                     let flags = (cell.flags.contains(Flags::BOLD) as u8)
                         | ((cell.flags.contains(Flags::DIM) as u8) << 1)

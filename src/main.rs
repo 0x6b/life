@@ -33,18 +33,15 @@ use crossterm::{
     execute, queue,
     terminal::{Clear, ClearType, size},
 };
-use input::encode_key;
 use futures::StreamExt;
+use input::encode_key;
 use life::Life;
 use render::{
     TermCell, palette_changed, render_border_footer, render_border_frame, render_life,
     render_status, render_term,
 };
 use term::{Listener, TermGuard};
-use tokio::{
-    select,
-    time::sleep,
-};
+use tokio::{select, time::sleep};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
