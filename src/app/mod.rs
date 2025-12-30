@@ -12,7 +12,7 @@ use alacritty_terminal::{
     event_loop::EventLoopSender, sync::FairMutex, term::Term, vte::ansi::Rgb,
 };
 use crossterm::event::EventStream;
-use futures::StreamExt;
+use futures_lite::StreamExt;
 use state::{DirtyFlags, DynFocus, LifeStepper};
 use tokio::{select, time::sleep};
 
