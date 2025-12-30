@@ -1,5 +1,4 @@
 use std::{
-    env,
     io::{Result, stdout},
     sync::{
         Arc, Mutex,
@@ -30,41 +29,19 @@ pub struct ColorDefaults {
 }
 
 impl ColorDefaults {
-    pub fn from_env() -> Self {
-        let (mut fg, mut bg) = parse_colorfgbg()
-            .unwrap_or((Rgb { r: 255, g: 255, b: 255 }, Rgb { r: 0, g: 0, b: 0 }));
-        if let Some(color) = parse_env_hex("LIFE_FG") {
-            fg = color;
+    pub const fn fallback() -> Self {
+        Self {
+            fg: Rgb { r: 255, g: 255, b: 255 },
+            bg: Rgb { r: 0, g: 0, b: 0 },
+            cursor: Rgb { r: 255, g: 255, b: 255 },
         }
-        if let Some(color) = parse_env_hex("LIFE_BG") {
-            bg = color;
-        }
-        let cursor = parse_env_hex("LIFE_CURSOR").unwrap_or(fg);
-        Self { fg, bg, cursor }
     }
 }
 
-fn parse_env_hex(name: &str) -> Option<Rgb> {
-    env::var(name).ok().as_deref().and_then(parse_hex_color)
-}
-
-fn parse_hex_color(value: &str) -> Option<Rgb> {
-    let hex = value.trim().trim_start_matches('#');
-    if hex.len() != 6 {
-        return None;
+impl Default for ColorDefaults {
+    fn default() -> Self {
+        Self::fallback()
     }
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-    Some(Rgb { r, g, b })
-}
-
-fn parse_colorfgbg() -> Option<(Rgb, Rgb)> {
-    let value = env::var("COLORFGBG").ok()?;
-    let mut parts = value.split(';').filter_map(|part| part.parse::<u8>().ok());
-    let fg = parts.next()?;
-    let bg = parts.next()?;
-    Some((xterm_color(fg), xterm_color(bg)))
 }
 
 fn xterm_color(index: u8) -> Rgb {
@@ -136,7 +113,7 @@ pub struct Listener {
 
 impl Listener {
     pub fn new() -> Self {
-        Self::with_colors(ColorDefaults::from_env())
+        Self::with_colors(ColorDefaults::default())
     }
 
     pub fn with_colors(color_defaults: ColorDefaults) -> Self {

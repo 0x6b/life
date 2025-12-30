@@ -31,12 +31,6 @@ $ life -d 50 "cargo build"
 
 All other input is forwarded to the command.
 
-## Environment
-
-- `LIFE_FG`, `LIFE_BG`, `LIFE_CURSOR` — Override default colors used to answer OSC color queries (`#RRGGBB` or `RRGGBB`).
-- `COLORFGBG` — If present, its foreground/background indices are used as defaults.
-- If `LIFE_*` are unset, `life` queries the host terminal (OSC 10/11/12) at startup and uses those values.
-
 ## License
 
 MIT. See [LICENSE](LICENSE) for details.
