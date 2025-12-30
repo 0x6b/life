@@ -1,88 +1,18 @@
+mod cell;
+mod grid;
+mod step;
+
 use std::mem::swap;
 
+pub use cell::CellAge;
+use grid::Grid2D;
 use rand::{Rng, rng};
+use step::Staleness;
+pub use step::StepOutcome;
 
 const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
 const NEIGHBORS: [(isize, isize); 8] =
     [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct CellAge(u8);
-
-impl CellAge {
-    pub fn is_alive(self) -> bool {
-        self.0 > 0
-    }
-
-    pub fn age(self) -> u8 {
-        self.0
-    }
-
-    fn increment(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-}
-
-pub struct Grid2D {
-    w: usize,
-    h: usize,
-    cells: Box<[CellAge]>,
-}
-
-impl Grid2D {
-    fn new(w: usize, h: usize) -> Self {
-        Self {
-            w,
-            h,
-            cells: vec![CellAge::default(); w * h].into(),
-        }
-    }
-
-    fn get(&self, x: usize, y: usize) -> Option<CellAge> {
-        if x < self.w && y < self.h { Some(self.cells[y * self.w + x]) } else { None }
-    }
-
-    fn set(&mut self, x: usize, y: usize, val: CellAge) {
-        if x < self.w && y < self.h {
-            self.cells[y * self.w + x] = val;
-        }
-    }
-
-    fn iter_coords(&self) -> impl Iterator<Item = (usize, usize)> {
-        let w = self.w;
-        let h = self.h;
-        (0..h).flat_map(move |y| (0..w).map(move |x| (x, y)))
-    }
-}
-
-pub enum StepOutcome {
-    Normal,
-    Stale,
-}
-
-struct Staleness(usize);
-
-impl Staleness {
-    const THRESHOLD: usize = 50;
-    const CHANGE_RATIO: usize = 33;
-
-    fn new() -> Self {
-        Self(0)
-    }
-
-    fn update(&mut self, changed: usize, total: usize) -> StepOutcome {
-        if changed < total / Self::CHANGE_RATIO {
-            self.0 += 1;
-        } else {
-            self.0 = 0;
-        }
-        if self.0 > Self::THRESHOLD { StepOutcome::Stale } else { StepOutcome::Normal }
-    }
-
-    fn reset(&mut self) {
-        self.0 = 0;
-    }
-}
 
 pub struct Life {
     cells: Grid2D,
@@ -110,7 +40,7 @@ impl Life {
     pub fn randomize(&mut self) {
         let mut r = rng();
         for cell in &mut *self.cells.cells {
-            *cell = CellAge(r.random_bool(0.3) as u8);
+            *cell = CellAge::from_bool(r.random_bool(0.3));
         }
         self.staleness.reset();
         self.generation = 0;

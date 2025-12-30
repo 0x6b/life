@@ -1,63 +1,16 @@
-use std::{
-    io::{Result, stdout},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicI32, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
 use alacritty_terminal::{
     event::{Event, EventListener},
-    event_loop::{EventLoopSender, Msg},
+    event_loop::EventLoopSender,
     vte::ansi::{NamedColor, Rgb},
 };
-use crossterm::{
-    cursor::Show,
-    event::{DisableFocusChange, EnableFocusChange},
-    execute,
-    terminal::{
-        Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-        enable_raw_mode,
-    },
-};
 
+use super::channel::PtyChannel;
 use crate::color::{ColorDefaults, xterm_color};
-
-pub struct TermGuard;
-
-impl TermGuard {
-    pub fn new() -> Result<Self> {
-        execute!(stdout(), EnterAlternateScreen, Clear(ClearType::All), EnableFocusChange)?;
-        enable_raw_mode()?;
-        Ok(Self)
-    }
-}
-
-impl Drop for TermGuard {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-        let _ = execute!(stdout(), Show, LeaveAlternateScreen, DisableFocusChange);
-    }
-}
-
-#[derive(Clone)]
-pub struct PtyChannel(Arc<Mutex<Option<EventLoopSender>>>);
-
-impl PtyChannel {
-    fn new() -> Self {
-        Self(Arc::new(Mutex::new(None)))
-    }
-
-    pub fn bind(&self, tx: EventLoopSender) {
-        *self.0.lock().unwrap() = Some(tx);
-    }
-
-    fn send(&self, bytes: Vec<u8>) {
-        if let Some(tx) = self.0.lock().unwrap().as_ref() {
-            let _ = tx.send(Msg::Input(bytes.into()));
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct TermListener {
@@ -109,8 +62,7 @@ impl EventListener for TermListener {
             }
             Event::ColorRequest(index, formatter) => {
                 let rgb = self.color_request_rgb(index);
-                let response = formatter(rgb);
-                self.channel.send(response.into_bytes());
+                self.channel.send(formatter(rgb).into_bytes());
             }
             Event::PtyWrite(s) => {
                 self.channel.send(s.into_bytes());
