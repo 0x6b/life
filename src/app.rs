@@ -156,7 +156,7 @@ impl App {
         let el = EventLoop::new(term.clone(), listener.clone(), pty, false, false)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         let tx = el.channel();
-        listener.set_channel(tx.clone());
+        listener.bind_channel(tx.clone());
         spawn(move || el.spawn().join());
 
         if !probe.buffered_input.is_empty() {

@@ -41,11 +41,30 @@ impl Drop for TermGuard {
 }
 
 #[derive(Clone)]
+pub struct PtyChannel(Arc<Mutex<Option<EventLoopSender>>>);
+
+impl PtyChannel {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    pub fn bind(&self, tx: EventLoopSender) {
+        *self.0.lock().unwrap() = Some(tx);
+    }
+
+    fn send(&self, bytes: Vec<u8>) {
+        if let Some(tx) = self.0.lock().unwrap().as_ref() {
+            let _ = tx.send(Msg::Input(bytes.into()));
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Listener {
     pub exited: Arc<AtomicBool>,
     pub exit_code: Arc<AtomicI32>,
     pub term_dirty: Arc<AtomicBool>,
-    pub pty_tx: Arc<Mutex<Option<EventLoopSender>>>,
+    channel: PtyChannel,
     color_defaults: ColorDefaults,
 }
 
@@ -55,13 +74,13 @@ impl Listener {
             exited: Arc::new(AtomicBool::new(false)),
             exit_code: Arc::new(AtomicI32::new(0)),
             term_dirty: Arc::new(AtomicBool::new(false)),
-            pty_tx: Arc::new(std::sync::Mutex::new(None)),
+            channel: PtyChannel::new(),
             color_defaults,
         }
     }
 
-    pub fn set_channel(&self, tx: EventLoopSender) {
-        *self.pty_tx.lock().unwrap() = Some(tx);
+    pub fn bind_channel(&self, tx: EventLoopSender) {
+        self.channel.bind(tx);
     }
 
     fn color_request_rgb(&self, index: usize) -> Rgb {
@@ -89,16 +108,12 @@ impl EventListener for Listener {
                 self.exited.store(true, Ordering::Relaxed);
             }
             Event::ColorRequest(index, formatter) => {
-                if let Some(tx) = self.pty_tx.lock().unwrap().as_ref() {
-                    let rgb = self.color_request_rgb(index);
-                    let response = formatter(rgb);
-                    let _ = tx.send(Msg::Input(response.into_bytes().into()));
-                }
+                let rgb = self.color_request_rgb(index);
+                let response = formatter(rgb);
+                self.channel.send(response.into_bytes());
             }
             Event::PtyWrite(s) => {
-                if let Some(tx) = self.pty_tx.lock().unwrap().as_ref() {
-                    let _ = tx.send(Msg::Input(s.into_bytes().into()));
-                }
+                self.channel.send(s.into_bytes());
             }
             _ => {}
         }
