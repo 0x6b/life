@@ -261,6 +261,22 @@ fn render_term<W: Write, T: EventListener>(
     Ok(())
 }
 
+fn render_border<W: Write>(out: &mut W, x: u16, w: usize, h: usize) -> Result<()> {
+    queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
+    queue!(out, MoveTo(x, 0))?;
+    write!(out, "╭{}╮", "─".repeat(w))?;
+    for y in 1..h - 1 {
+        queue!(out, MoveTo(x, y as u16))?;
+        write!(out, "│")?;
+        queue!(out, MoveTo(x + w as u16 + 1, y as u16))?;
+        write!(out, "│")?;
+    }
+    queue!(out, MoveTo(x, h as u16 - 1))?;
+    write!(out, "╰{}╯", "─".repeat(w))?;
+    queue!(out, ResetColor)?;
+    Ok(())
+}
+
 fn render_life<W: Write>(
     out: &mut W,
     life: &Life,
@@ -280,7 +296,7 @@ fn render_life<W: Write>(
             *p = cur;
             queue!(
                 out,
-                MoveTo(x + tx as u16, ty as u16),
+                MoveTo(x + tx as u16 + 1, ty as u16 + 1),
                 SetForegroundColor(if cur.1 > 0 { life_color(cur.1) } else { Color::Reset })
             )?;
             write!(out, "{}", cur.0)?;
@@ -301,11 +317,12 @@ async fn run() -> Result<i32> {
     let args = Args::parse();
     let (tw, th) = size()?;
     let (mut lw, mut rw, mut ph) =
-        (tw as usize * 3 / 4, tw as usize - tw as usize * 3 / 4, th as usize - 1);
+        (tw as usize * 3 / 4, tw as usize - tw as usize * 3 / 4, th as usize);
+    let (mut life_w, mut life_h) = (rw.saturating_sub(2), ph.saturating_sub(2));
 
-    let mut life = Life::new(rw * 2, ph * 4);
+    let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
-    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); rw * ph].into();
+    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
 
     let _guard = TermGuard::new()?;
     let mut out = stdout();
@@ -351,13 +368,14 @@ async fn run() -> Result<i32> {
         select! {
             _ = life_tick.tick() => {
                 if life.step() { life.randomize(); redraw = true; }
-                render_life(&mut out, &life, &mut prev, lw as u16, rw, ph, redraw)?;
+                render_border(&mut out, lw as u16, life_w, ph)?;
+                render_life(&mut out, &life, &mut prev, lw as u16, life_w, life_h, redraw)?;
                 redraw = false;
                 out.flush()?;
             }
             _ = term_tick.tick() => {
                 if exited.load(Ordering::Relaxed) { break; }
-                render_term(&mut out, &term.lock(), lw.saturating_sub(1), ph)?;
+                render_term(&mut out, &term.lock(), lw, ph)?;
                 out.flush()?;
             }
             ev = events.next() => {
@@ -371,13 +389,15 @@ async fn run() -> Result<i32> {
                         CtEvent::Resize(w, h) => {
                             lw = w as usize * 3 / 4;
                             rw = w as usize - lw;
-                            ph = h as usize - 1;
+                            ph = h as usize;
+                            life_w = rw.saturating_sub(2);
+                            life_h = ph.saturating_sub(2);
                             let win = WindowSize { num_cols: lw as u16, num_lines: ph as u16, cell_width: 1, cell_height: 1 };
                             let _ = tx.send(Msg::Resize(win));
                             term.lock().resize(TermSize::new(lw, ph));
-                            life = Life::new(rw * 2, ph * 4);
+                            life = Life::new(life_w * 2, life_h * 4);
                             life.randomize();
-                            prev = vec![(' ', 0); rw * ph].into();
+                            prev = vec![(' ', 0); life_w * life_h].into();
                             execute!(out, Clear(ClearType::All))?;
                             redraw = true;
                         }
