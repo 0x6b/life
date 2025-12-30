@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicI32, Ordering},
+    atomic::{AtomicI32, AtomicU8, Ordering},
 };
 
 use alacritty_terminal::{
@@ -12,11 +12,17 @@ use alacritty_terminal::{
 use super::channel::PtyChannel;
 use crate::color::{ColorDefaults, xterm_color};
 
+struct TermFlags;
+
+impl TermFlags {
+    const EXITED: u8 = 0b01;
+    const DIRTY: u8 = 0b10;
+}
+
 #[derive(Clone)]
 pub struct TermListener {
-    pub exited: Arc<AtomicBool>,
+    flags: Arc<AtomicU8>,
     pub exit_code: Arc<AtomicI32>,
-    pub term_dirty: Arc<AtomicBool>,
     channel: PtyChannel,
     color_defaults: ColorDefaults,
 }
@@ -24,9 +30,8 @@ pub struct TermListener {
 impl TermListener {
     pub fn with_colors(color_defaults: ColorDefaults) -> Self {
         Self {
-            exited: Arc::new(AtomicBool::new(false)),
+            flags: Arc::new(AtomicU8::new(0)),
             exit_code: Arc::new(AtomicI32::new(0)),
-            term_dirty: Arc::new(AtomicBool::new(false)),
             channel: PtyChannel::new(),
             color_defaults,
         }
@@ -34,6 +39,22 @@ impl TermListener {
 
     pub fn bind_channel(&self, tx: EventLoopSender) {
         self.channel.bind(tx);
+    }
+
+    pub fn exited(&self) -> bool {
+        self.flags.load(Ordering::Relaxed) & TermFlags::EXITED != 0
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        self.flags.fetch_and(!TermFlags::DIRTY, Ordering::Relaxed) & TermFlags::DIRTY != 0
+    }
+
+    fn set_exited(&self) {
+        self.flags.fetch_or(TermFlags::EXITED, Ordering::Relaxed);
+    }
+
+    fn set_dirty(&self) {
+        self.flags.fetch_or(TermFlags::DIRTY, Ordering::Relaxed);
     }
 
     fn color_request_rgb(&self, index: usize) -> Rgb {
@@ -53,12 +74,12 @@ impl EventListener for TermListener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {
-                self.term_dirty.store(true, Ordering::Relaxed);
+                self.set_dirty();
             }
-            Event::Exit => self.exited.store(true, Ordering::Relaxed),
+            Event::Exit => self.set_exited(),
             Event::ChildExit(code) => {
                 self.exit_code.store(code, Ordering::Relaxed);
-                self.exited.store(true, Ordering::Relaxed);
+                self.set_exited();
             }
             Event::ColorRequest(index, formatter) => {
                 let rgb = self.color_request_rgb(index);

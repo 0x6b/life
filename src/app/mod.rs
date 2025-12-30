@@ -50,7 +50,7 @@ impl App {
         loop {
             select! {
                 _ = sleep(self.focus.delay()) => {
-                    if self.listener.exited.load(Ordering::Relaxed) {
+                    if self.listener.exited() {
                         break;
                     }
                     self.on_tick()?;
@@ -67,7 +67,7 @@ impl App {
     }
 
     fn on_tick(&mut self) -> Result<()> {
-        if self.listener.term_dirty.swap(false, Ordering::Relaxed) {
+        if self.listener.take_dirty() {
             self.dirty |= DirtyFlags::TERM;
         }
         self.check_palette();
