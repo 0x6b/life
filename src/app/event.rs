@@ -24,12 +24,12 @@ impl App {
                 Ok(false)
             }
             Event::FocusGained => {
-                self.focus.set_active(self.base_delay_ms);
+                self.focus.set_active();
                 self.dirty |= DirtyFlags::REDRAW;
                 Ok(false)
             }
             Event::FocusLost => {
-                self.focus.set_inactive(self.base_delay_ms);
+                self.focus.set_inactive();
                 Ok(false)
             }
             _ => Ok(false),

@@ -1,25 +1,83 @@
-use std::time::Duration;
+use std::{marker::PhantomData, time::Duration};
 
 use bitflags::bitflags;
 
 #[derive(Debug, Clone, Copy)]
-pub struct Focus(Duration);
+pub struct Active;
 
-impl Focus {
+#[derive(Debug, Clone, Copy)]
+pub struct Inactive;
+
+pub trait FocusState: Copy {
+    const MULTIPLIER: u64;
+}
+
+impl FocusState for Active {
+    const MULTIPLIER: u64 = 1;
+}
+
+impl FocusState for Inactive {
+    const MULTIPLIER: u64 = 5;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Focus<S: FocusState> {
+    base_ms: u64,
+    _state: PhantomData<S>,
+}
+
+impl<S: FocusState> Focus<S> {
+    pub fn delay(&self) -> Duration {
+        Duration::from_millis(self.base_ms.saturating_mul(S::MULTIPLIER))
+    }
+}
+
+impl Focus<Active> {
+    pub fn new(base_ms: u64) -> Self {
+        Self { base_ms, _state: PhantomData }
+    }
+
+    pub fn to_inactive(self) -> Focus<Inactive> {
+        Focus { base_ms: self.base_ms, _state: PhantomData }
+    }
+}
+
+impl Focus<Inactive> {
+    pub fn to_active(self) -> Focus<Active> {
+        Focus { base_ms: self.base_ms, _state: PhantomData }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum DynFocus {
+    Active(Focus<Active>),
+    Inactive(Focus<Inactive>),
+}
+
+impl DynFocus {
     pub fn active(base_ms: u64) -> Self {
-        Self(Duration::from_millis(base_ms))
+        Self::Active(Focus::new(base_ms))
     }
 
-    pub fn delay(self) -> Duration {
-        self.0
+    pub fn delay(&self) -> Duration {
+        match self {
+            Self::Active(f) => f.delay(),
+            Self::Inactive(f) => f.delay(),
+        }
     }
 
-    pub fn set_active(&mut self, base_ms: u64) {
-        self.0 = Duration::from_millis(base_ms);
+    pub fn set_active(&mut self) {
+        *self = match *self {
+            Self::Active(f) => Self::Active(f),
+            Self::Inactive(f) => Self::Active(f.to_active()),
+        };
     }
 
-    pub fn set_inactive(&mut self, base_ms: u64) {
-        self.0 = Duration::from_millis(base_ms.saturating_mul(5));
+    pub fn set_inactive(&mut self) {
+        *self = match *self {
+            Self::Active(f) => Self::Inactive(f.to_inactive()),
+            Self::Inactive(f) => Self::Inactive(f),
+        };
     }
 }
 

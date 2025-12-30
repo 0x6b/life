@@ -13,7 +13,7 @@ use alacritty_terminal::{
 };
 use crossterm::event::EventStream;
 use futures::StreamExt;
-use state::{DirtyFlags, Focus, LifeStepper};
+use state::{DirtyFlags, DynFocus, LifeStepper};
 use tokio::{select, time::sleep};
 
 use crate::{
@@ -41,8 +41,7 @@ pub struct App {
 
     life_stepper: LifeStepper,
     dirty: DirtyFlags,
-    focus: Focus,
-    base_delay_ms: u64,
+    focus: DynFocus,
 }
 
 impl App {
