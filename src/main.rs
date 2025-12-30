@@ -49,7 +49,7 @@ async fn run() -> Result<i32> {
     let (mut lw, mut rw, mut ph) =
         (tw as usize * 3 / 4, tw as usize - tw as usize * 3 / 4, th as usize);
     let (mut box_h, mut life_w, mut life_h) =
-        (ph.saturating_sub(1), rw.saturating_sub(2), ph.saturating_sub(3));
+        (ph.saturating_sub(1), rw.saturating_sub(3), ph.saturating_sub(3));
 
     let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
@@ -97,9 +97,9 @@ async fn run() -> Result<i32> {
         select! {
             _ = life_tick.tick() => {
                 if life.step() { life.randomize(); redraw = true; }
-                render_border(&mut out, lw as u16, life_w, box_h, life.generation)?;
-                render_life(&mut out, &life, &mut prev, lw as u16, life_w, life_h, redraw)?;
-                render_status(&mut out, lw as u16, box_h as u16, life_w, &cmd_name)?;
+                render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
+                render_life(&mut out, &life, &mut prev, lw as u16 + 1, life_w, life_h, redraw)?;
+                render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
                 redraw = false;
                 out.flush()?;
             }
@@ -121,7 +121,7 @@ async fn run() -> Result<i32> {
                             rw = w as usize - lw;
                             ph = h as usize;
                             box_h = ph.saturating_sub(1);
-                            life_w = rw.saturating_sub(2);
+                            life_w = rw.saturating_sub(3);
                             life_h = ph.saturating_sub(3);
                             let win = WindowSize { num_cols: lw as u16, num_lines: ph as u16, cell_width: 1, cell_height: 1 };
                             let _ = tx.send(Msg::Resize(win));
