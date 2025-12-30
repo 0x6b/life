@@ -26,7 +26,7 @@ use tokio::{select, time::sleep};
 
 use crate::{
     args::Args,
-    color_probe::ColorProbe,
+    color::ColorProbe,
     input::encode_key,
     layout::Layout,
     life::Life,

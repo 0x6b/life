@@ -1,7 +1,6 @@
 mod app;
 mod args;
 mod color;
-mod color_probe;
 mod input;
 mod layout;
 mod life;

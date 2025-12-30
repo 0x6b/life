@@ -1,8 +1,11 @@
+mod probe;
+
 use alacritty_terminal::{
     term::color::Colors,
     vte::ansi::{Color as VteColor, NamedColor, Rgb},
 };
 use crossterm::style::Color;
+pub use probe::ColorProbe;
 
 #[derive(Clone, Copy)]
 pub struct ColorDefaults {
