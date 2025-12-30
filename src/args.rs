@@ -8,7 +8,7 @@ pub struct Args {
 impl Args {
     pub fn parse() -> Self {
         use lexopt::prelude::*;
-        let (mut delay, mut cmd) = (100, Vec::new());
+        let (mut delay, mut cmd) = (33, Vec::new());
         let mut p = lexopt::Parser::from_env();
         while let Ok(Some(arg)) = p.next() {
             match arg {

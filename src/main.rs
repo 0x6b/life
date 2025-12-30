@@ -17,22 +17,23 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::{Config, Term, test::TermSize},
     tty,
+    tty::new,
 };
+use args::Args;
 use crossterm::{
+    cursor::{Hide, Show},
     event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
-    execute,
+    execute, queue,
     terminal::{Clear, ClearType, size},
 };
 use futures::StreamExt;
+use life::Life;
+use render::{TermCell, render_border, render_life, render_status, render_term};
+use term::{Listener, TermGuard};
 use tokio::{
     select,
     time::{Duration, interval},
 };
-
-use args::Args;
-use life::Life;
-use render::{render_border, render_life, render_status, render_term};
-use term::{Listener, TermGuard};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -53,7 +54,8 @@ async fn run() -> Result<i32> {
 
     let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
-    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
+    let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
+    let mut term_prev: Box<[TermCell]> = vec![TermCell::default(); lw * ph].into();
 
     let _guard = TermGuard::new()?;
     let mut out = stdout();
@@ -82,31 +84,32 @@ async fn run() -> Result<i32> {
         drain_on_exit: false,
         env: [("TERM".into(), "xterm-256color".into())].into(),
     };
-    let pty = tty::new(&cfg, win, 0).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let pty = new(&cfg, win, 0).map_err(|e| std::io::Error::other(e.to_string()))?;
     let el = EventLoop::new(term.clone(), listener.clone(), pty, false, false)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     let tx = el.channel();
     listener.set_channel(tx.clone());
     spawn(move || el.spawn().join());
 
-    let (mut life_tick, mut term_tick) =
-        (interval(Duration::from_millis(args.delay)), interval(Duration::from_millis(16)));
+    let mut tick = interval(Duration::from_millis(args.delay));
     let mut events = EventStream::new();
     let mut redraw = true;
+    let mut life_step = 0u8;
 
     loop {
         select! {
-            _ = life_tick.tick() => {
-                if life.step() { life.randomize(); redraw = true; }
-                render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
-                render_life(&mut out, &life, &mut prev, lw as u16 + 1, life_w, life_h, redraw)?;
-                render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
-                redraw = false;
-                out.flush()?;
-            }
-            _ = term_tick.tick() => {
+            _ = tick.tick() => {
                 if listener.exited.load(Ordering::Relaxed) { break; }
-                render_term(&mut out, &term.lock(), lw, ph)?;
+                life_step = life_step.wrapping_add(1);
+                if life_step.is_multiple_of(3)
+                    && life.step() { life.randomize(); redraw = true; }
+                queue!(out, Hide)?;
+                render_term(&mut out, &term.lock(), &mut term_prev, lw, ph, redraw)?;
+                render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
+                render_life(&mut out, &life, &mut life_prev, lw as u16 + 1, life_w, life_h, redraw)?;
+                render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
+                queue!(out, Show)?;
+                redraw = false;
                 out.flush()?;
             }
             ev = events.next() => {
@@ -154,7 +157,8 @@ async fn run() -> Result<i32> {
                             term.lock().resize(TermSize::new(lw, ph));
                             life = Life::new(life_w * 2, life_h * 4);
                             life.randomize();
-                            prev = vec![(' ', 0); life_w * life_h].into();
+                            life_prev = vec![(' ', 0); life_w * life_h].into();
+                            term_prev = vec![TermCell::default(); lw * ph].into();
                             execute!(out, Clear(ClearType::All))?;
                             redraw = true;
                         }

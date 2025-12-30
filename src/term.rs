@@ -1,7 +1,7 @@
 use std::{
     io::{Result, stdout},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI32, Ordering},
     },
 };
@@ -11,7 +11,7 @@ use alacritty_terminal::{
     event_loop::{EventLoopSender, Msg},
 };
 use crossterm::{
-    cursor::{Hide, Show},
+    cursor::Show,
     execute,
     terminal::{
         Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
@@ -23,7 +23,7 @@ pub struct TermGuard;
 
 impl TermGuard {
     pub fn new() -> Result<Self> {
-        execute!(stdout(), EnterAlternateScreen, Hide, Clear(ClearType::All))?;
+        execute!(stdout(), EnterAlternateScreen, Clear(ClearType::All))?;
         enable_raw_mode()?;
         Ok(Self)
     }
@@ -40,7 +40,7 @@ impl Drop for TermGuard {
 pub struct Listener {
     pub exited: Arc<AtomicBool>,
     pub exit_code: Arc<AtomicI32>,
-    pub pty_tx: Arc<std::sync::Mutex<Option<EventLoopSender>>>,
+    pub pty_tx: Arc<Mutex<Option<EventLoopSender>>>,
 }
 
 impl Listener {

@@ -8,7 +8,7 @@ use alacritty_terminal::{
     vte::ansi::{Color as VteColor, NamedColor},
 };
 use crossterm::{
-    cursor::MoveTo,
+    cursor::{MoveTo, SetCursorStyle},
     queue,
     style::{Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
 };
@@ -55,47 +55,95 @@ fn vte_color(c: VteColor) -> Color {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TermCell {
+    pub c: char,
+    pub fg: Color,
+    pub bg: Color,
+    pub flags: u8,
+    pub cursor: bool,
+}
+
+impl Default for TermCell {
+    fn default() -> Self {
+        Self {
+            c: ' ',
+            fg: Color::Reset,
+            bg: Color::Reset,
+            flags: 0,
+            cursor: false,
+        }
+    }
+}
+
 pub fn render_term<W: Write, T: EventListener>(
     out: &mut W,
     term: &Term<T>,
+    prev: &mut [TermCell],
     w: usize,
     h: usize,
+    force: bool,
 ) -> Result<()> {
     let grid = term.grid();
+    let cursor = term.grid().cursor.point;
     for row in 0..h {
-        queue!(out, MoveTo(0, row as u16), SetAttribute(Attribute::Reset), ResetColor)?;
         let line_idx = Line(row as i32);
-        if line_idx.0 >= grid.screen_lines() as i32 {
-            write!(out, "{:w$}", "")?;
-            continue;
-        }
-        let line = &grid[line_idx];
-        for col in 0..w.min(grid.columns()) {
-            let cell = &line[Column(col)];
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        let line =
+            if line_idx.0 < grid.screen_lines() as i32 { Some(&grid[line_idx]) } else { None };
+        for col in 0..w {
+            let idx = row * w + col;
+            let is_cursor = cursor.line.0 == row as i32 && cursor.column.0 == col;
+            let cur = if let Some(line) = line {
+                if col < grid.columns() {
+                    let cell = &line[Column(col)];
+                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                        continue;
+                    }
+                    let (fg, bg) = if is_cursor {
+                        (vte_color(cell.bg), vte_color(cell.fg))
+                    } else {
+                        (vte_color(cell.fg), vte_color(cell.bg))
+                    };
+                    let flags = (cell.flags.contains(Flags::BOLD) as u8)
+                        | ((cell.flags.contains(Flags::DIM) as u8) << 1)
+                        | ((cell.flags.contains(Flags::ITALIC) as u8) << 2)
+                        | ((cell.flags.contains(Flags::UNDERLINE) as u8) << 3);
+                    TermCell {
+                        c: if cell.c == '\0' { ' ' } else { cell.c },
+                        fg,
+                        bg,
+                        flags,
+                        cursor: is_cursor,
+                    }
+                } else {
+                    TermCell { c: ' ', cursor: is_cursor, ..Default::default() }
+                }
+            } else {
+                TermCell { c: ' ', cursor: is_cursor, ..Default::default() }
+            };
+            if !force && prev[idx] == cur {
                 continue;
             }
-            queue!(
-                out,
-                SetForegroundColor(vte_color(cell.fg)),
-                SetBackgroundColor(vte_color(cell.bg))
-            )?;
-            if cell.flags.contains(Flags::BOLD) {
+            prev[idx] = cur;
+            queue!(out, MoveTo(col as u16, row as u16))?;
+            queue!(out, SetForegroundColor(cur.fg), SetBackgroundColor(cur.bg))?;
+            if cur.flags & 1 != 0 {
                 queue!(out, SetAttribute(Attribute::Bold))?;
             }
-            if cell.flags.contains(Flags::DIM) {
+            if cur.flags & 2 != 0 {
                 queue!(out, SetAttribute(Attribute::Dim))?;
             }
-            if cell.flags.contains(Flags::ITALIC) {
+            if cur.flags & 4 != 0 {
                 queue!(out, SetAttribute(Attribute::Italic))?;
             }
-            if cell.flags.contains(Flags::UNDERLINE) {
+            if cur.flags & 8 != 0 {
                 queue!(out, SetAttribute(Attribute::Underlined))?;
             }
-            write!(out, "{}", if cell.c == '\0' { ' ' } else { cell.c })?;
+            write!(out, "{}", cur.c)?;
             queue!(out, SetAttribute(Attribute::Reset), ResetColor)?;
         }
     }
+    queue!(out, MoveTo(cursor.column.0 as u16, cursor.line.0 as u16), SetCursorStyle::SteadyBar)?;
     Ok(())
 }
 
@@ -116,9 +164,9 @@ pub fn render_border<W: Write>(
         write!(out, "│")?;
     }
     queue!(out, MoveTo(x, h as u16 - 1))?;
-    let gen_str = format!(" {} ", generation);
+    let gen_str = format!(" {generation} ");
     let dashes = w.saturating_sub(gen_str.len());
-    write!(out, "╰{}{}╯", "─".repeat(dashes), gen_str)?;
+    write!(out, "╰{}{gen_str}╯", "─".repeat(dashes))?;
     queue!(out, ResetColor)?;
     Ok(())
 }
@@ -155,7 +203,7 @@ pub fn render_status<W: Write>(out: &mut W, x: u16, y: u16, w: usize, cmd: &str)
     queue!(out, SetForegroundColor(Color::Rgb { r: 100, g: 100, b: 100 }))?;
     queue!(out, MoveTo(x, y))?;
     let cmd_display: String = cmd.chars().take(w + 2).collect();
-    write!(out, "{:>w$}", cmd_display, w = w + 2)?;
+    write!(out, "{cmd_display:>w$}", w = w + 2)?;
     queue!(out, ResetColor)?;
     Ok(())
 }
