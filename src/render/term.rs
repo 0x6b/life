@@ -1,4 +1,7 @@
-use std::{io::{Result, Write}, mem::swap};
+use std::{
+    io::{Result, Write},
+    mem::swap,
+};
 
 use alacritty_terminal::{
     event::EventListener,
@@ -11,6 +14,7 @@ use alacritty_terminal::{
     },
     vte::ansi::Rgb,
 };
+use bitflags::bitflags;
 use crossterm::{
     cursor::MoveTo,
     queue,
@@ -32,17 +36,42 @@ pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>
     changed
 }
 
+bitflags! {
+    #[derive(Clone, Copy, PartialEq, Eq, Default)]
+    pub struct CellFlags: u8 {
+        const BOLD      = 0b0001;
+        const DIM       = 0b0010;
+        const ITALIC    = 0b0100;
+        const UNDERLINE = 0b1000;
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct TermCell {
-    pub c: char,
+pub struct CellStyle {
     pub fg: Color,
     pub bg: Color,
-    pub flags: u8,
+    pub flags: CellFlags,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TermCell {
+    pub ch: char,
+    pub style: CellStyle,
 }
 
 impl Default for TermCell {
     fn default() -> Self {
-        Self { c: ' ', fg: Color::Reset, bg: Color::Reset, flags: 0 }
+        Self { ch: ' ', style: CellStyle::default() }
+    }
+}
+
+impl Default for CellStyle {
+    fn default() -> Self {
+        Self {
+            fg: Color::Reset,
+            bg: Color::Reset,
+            flags: CellFlags::empty(),
+        }
     }
 }
 
@@ -73,41 +102,48 @@ pub fn render_term<W: Write, T: EventListener>(
                     if cell.flags.contains(Flags::INVERSE) {
                         swap(&mut fg, &mut bg);
                     }
-                    let flags = (cell.flags.contains(Flags::BOLD) as u8)
-                        | ((cell.flags.contains(Flags::DIM) as u8) << 1)
-                        | ((cell.flags.contains(Flags::ITALIC) as u8) << 2)
-                        | ((cell.flags.contains(Flags::UNDERLINE) as u8) << 3);
+                    let mut flags = CellFlags::empty();
+                    if cell.flags.contains(Flags::BOLD) {
+                        flags |= CellFlags::BOLD;
+                    }
+                    if cell.flags.contains(Flags::DIM) {
+                        flags |= CellFlags::DIM;
+                    }
+                    if cell.flags.contains(Flags::ITALIC) {
+                        flags |= CellFlags::ITALIC;
+                    }
+                    if cell.flags.contains(Flags::UNDERLINE) {
+                        flags |= CellFlags::UNDERLINE;
+                    }
                     TermCell {
-                        c: if cell.c == '\0' { ' ' } else { cell.c },
-                        fg,
-                        bg,
-                        flags,
+                        ch: if cell.c == '\0' { ' ' } else { cell.c },
+                        style: CellStyle { fg, bg, flags },
                     }
                 } else {
-                    TermCell { c: ' ', ..Default::default() }
+                    TermCell::default()
                 }
             } else {
-                TermCell { c: ' ', ..Default::default() }
+                TermCell::default()
             };
             if !force && prev[idx] == cur {
                 continue;
             }
             prev[idx] = cur;
             queue!(out, MoveTo(col as u16, row as u16))?;
-            queue!(out, SetForegroundColor(cur.fg), SetBackgroundColor(cur.bg))?;
-            if cur.flags & 1 != 0 {
+            queue!(out, SetForegroundColor(cur.style.fg), SetBackgroundColor(cur.style.bg))?;
+            if cur.style.flags.contains(CellFlags::BOLD) {
                 queue!(out, SetAttribute(Attribute::Bold))?;
             }
-            if cur.flags & 2 != 0 {
+            if cur.style.flags.contains(CellFlags::DIM) {
                 queue!(out, SetAttribute(Attribute::Dim))?;
             }
-            if cur.flags & 4 != 0 {
+            if cur.style.flags.contains(CellFlags::ITALIC) {
                 queue!(out, SetAttribute(Attribute::Italic))?;
             }
-            if cur.flags & 8 != 0 {
+            if cur.style.flags.contains(CellFlags::UNDERLINE) {
                 queue!(out, SetAttribute(Attribute::Underlined))?;
             }
-            write!(out, "{}", cur.c)?;
+            write!(out, "{}", cur.ch)?;
             queue!(out, SetAttribute(Attribute::Reset), ResetColor)?;
         }
     }

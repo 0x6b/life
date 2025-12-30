@@ -366,6 +366,7 @@ name = "life"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "bitflags 2.10.0",
  "crossterm",
  "futures",
  "lexopt",
