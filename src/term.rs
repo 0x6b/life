@@ -60,7 +60,7 @@ impl PtyChannel {
 }
 
 #[derive(Clone)]
-pub struct Listener {
+pub struct TermListener {
     pub exited: Arc<AtomicBool>,
     pub exit_code: Arc<AtomicI32>,
     pub term_dirty: Arc<AtomicBool>,
@@ -68,7 +68,7 @@ pub struct Listener {
     color_defaults: ColorDefaults,
 }
 
-impl Listener {
+impl TermListener {
     pub fn with_colors(color_defaults: ColorDefaults) -> Self {
         Self {
             exited: Arc::new(AtomicBool::new(false)),
@@ -96,7 +96,7 @@ impl Listener {
     }
 }
 
-impl EventListener for Listener {
+impl EventListener for TermListener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {

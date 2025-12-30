@@ -1,10 +1,11 @@
+mod state;
+
 use std::{
     collections::HashMap,
     env::current_dir,
     io::{Result, Stdout, Write, stdout},
     sync::{Arc, atomic::Ordering},
     thread::spawn,
-    time::Duration,
 };
 
 use alacritty_terminal::{
@@ -15,7 +16,6 @@ use alacritty_terminal::{
     tty,
     vte::ansi::Rgb,
 };
-use bitflags::bitflags;
 use crossterm::{
     cursor::{Hide, MoveTo, SetCursorStyle, Show},
     event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -23,6 +23,7 @@ use crossterm::{
     terminal::{Clear, ClearType, size},
 };
 use futures::StreamExt;
+use state::{DirtyFlags, Focus, FocusDelays, LifeStepper};
 use tokio::{select, time::sleep};
 
 use crate::{
@@ -35,59 +36,8 @@ use crate::{
         TermCell, palette_changed, render_border_footer, render_border_frame, render_life,
         render_status, render_term,
     },
-    term::{Listener, TermGuard},
+    term::{TermListener, TermGuard},
 };
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Active,
-    Inactive,
-}
-
-impl Focus {
-    fn delay(self, delays: &FrameDelays) -> Duration {
-        match self {
-            Focus::Active => delays.active,
-            Focus::Inactive => delays.inactive,
-        }
-    }
-}
-
-pub struct FrameDelays {
-    active: Duration,
-    inactive: Duration,
-}
-
-impl FrameDelays {
-    fn new(base_ms: u64) -> Self {
-        Self {
-            active: Duration::from_millis(base_ms),
-            inactive: Duration::from_millis(base_ms.saturating_mul(5)),
-        }
-    }
-}
-
-bitflags! {
-    #[derive(Clone, Copy, PartialEq, Eq, Default)]
-    pub struct DirtyFlags: u8 {
-        const REDRAW = 0b001;
-        const FRAME  = 0b010;
-        const TERM   = 0b100;
-    }
-}
-
-pub struct LifeTicker(u8);
-
-impl LifeTicker {
-    fn new() -> Self {
-        Self(0)
-    }
-
-    fn tick(&mut self) -> bool {
-        self.0 = self.0.wrapping_add(1);
-        self.0.is_multiple_of(3)
-    }
-}
 
 pub struct App {
     cmd_name: String,
@@ -95,8 +45,8 @@ pub struct App {
     out: Stdout,
     _guard: TermGuard,
 
-    term: Arc<FairMutex<Term<Listener>>>,
-    listener: Listener,
+    term: Arc<FairMutex<Term<TermListener>>>,
+    listener: TermListener,
     tx: EventLoopSender,
     events: EventStream,
 
@@ -105,10 +55,10 @@ pub struct App {
     term_prev: Box<[TermCell]>,
     palette_prev: Box<[Option<Rgb>]>,
 
-    life_ticker: LifeTicker,
+    life_stepper: LifeStepper,
     dirty: DirtyFlags,
     focus: Focus,
-    delays: FrameDelays,
+    delays: FocusDelays,
 }
 
 impl App {
@@ -127,7 +77,7 @@ impl App {
         let guard = TermGuard::new()?;
         let out = stdout();
 
-        let listener = Listener::with_colors(probe.defaults);
+        let listener = TermListener::with_colors(probe.defaults);
         let term = Arc::new(FairMutex::new(Term::new(
             Config::default(),
             &TermSize::new(layout.term_w, layout.term_h),
@@ -163,7 +113,7 @@ impl App {
             let _ = tx.send(Msg::Input(probe.buffered_input.into()));
         }
 
-        let delays = FrameDelays::new(args.delay);
+        let delays = FocusDelays::new(args.delay);
 
         Ok(Self {
             cmd_name,
@@ -178,8 +128,8 @@ impl App {
             life_prev,
             term_prev,
             palette_prev,
-            life_ticker: LifeTicker::new(),
-            dirty: DirtyFlags::REDRAW | DirtyFlags::FRAME,
+            life_stepper: LifeStepper::new(),
+            dirty: DirtyFlags::REDRAW | DirtyFlags::BORDER,
             focus: Focus::Active,
             delays,
         })
@@ -214,7 +164,7 @@ impl App {
         }
 
         let mut life_dirty = false;
-        if self.life_ticker.tick() {
+        if self.life_stepper.tick() {
             life_dirty = true;
             if matches!(self.life.step(), StepOutcome::Stale) {
                 self.life.randomize();
@@ -252,7 +202,7 @@ impl App {
         }
 
         if draw_life {
-            if self.dirty.contains(DirtyFlags::FRAME) {
+            if self.dirty.contains(DirtyFlags::BORDER) {
                 render_border_frame(
                     &mut self.out,
                     self.layout.life_x(),
@@ -266,7 +216,7 @@ impl App {
                     self.layout.life_w,
                     &self.cmd_name,
                 )?;
-                self.dirty.remove(DirtyFlags::FRAME);
+                self.dirty.remove(DirtyFlags::BORDER);
             }
             render_border_footer(
                 &mut self.out,
@@ -355,7 +305,7 @@ impl App {
         self.term_prev = vec![TermCell::default(); self.layout.term_w * self.layout.term_h].into();
 
         execute!(self.out, Clear(ClearType::All))?;
-        self.dirty = DirtyFlags::REDRAW | DirtyFlags::FRAME;
+        self.dirty = DirtyFlags::REDRAW | DirtyFlags::BORDER;
         Ok(())
     }
 }
