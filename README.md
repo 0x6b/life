@@ -1,24 +1,33 @@
 # Life
 
-Terminal-based Conway's Game of Life using Braille characters.
+A terminal wrapper that runs your command with a Conway's Game of Life sidebar rendered in Braille characters.
 
-## Run
+## Usage
 
 ```
-cargo run --release -- [OPTIONS]
+life <command> [args...]
+```
+
+### Examples
+
+```console
+$ life fish
+$ life nvim
+$ life htop
+$ life -d 50 "cargo build"
 ```
 
 ## Options
 
-- `-s, --seed <0.0-1.0>` — Initial cell density (default: 0.3)
-- `-t, --threshold <0.0-1.0>` — Reset when alive ratio falls below this (default: 0.05)
-- `-d, --delay <ms>` — Frame delay in milliseconds (default: 100)
+- `-d, --delay <ms>` — Life simulation frame delay in milliseconds (default: 100)
 - `-h, --help` — Show help
 
 ## Controls
 
-- <kbd>r</kbd> — Reseed the simulation
-- <kbd>q</kbd> or <kbd>Esc</kbd> — Quit
+- <kbd>Ctrl+R</kbd> — Reseed the simulation
+- <kbd>Ctrl+Q</kbd> — Quit
+
+All other input is forwarded to the command.
 
 ## License
 
