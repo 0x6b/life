@@ -23,14 +23,14 @@ use crossterm::{
 };
 
 #[derive(Clone, Copy)]
-struct ColorDefaults {
-    fg: Rgb,
-    bg: Rgb,
-    cursor: Rgb,
+pub struct ColorDefaults {
+    pub fg: Rgb,
+    pub bg: Rgb,
+    pub cursor: Rgb,
 }
 
 impl ColorDefaults {
-    fn from_env() -> Self {
+    pub fn from_env() -> Self {
         let (mut fg, mut bg) = parse_colorfgbg()
             .unwrap_or((Rgb { r: 255, g: 255, b: 255 }, Rgb { r: 0, g: 0, b: 0 }));
         if let Some(color) = parse_env_hex("LIFE_FG") {
@@ -136,12 +136,16 @@ pub struct Listener {
 
 impl Listener {
     pub fn new() -> Self {
+        Self::with_colors(ColorDefaults::from_env())
+    }
+
+    pub fn with_colors(color_defaults: ColorDefaults) -> Self {
         Self {
             exited: Arc::new(AtomicBool::new(false)),
             exit_code: Arc::new(AtomicI32::new(0)),
             term_dirty: Arc::new(AtomicBool::new(false)),
             pty_tx: Arc::new(std::sync::Mutex::new(None)),
-            color_defaults: ColorDefaults::from_env(),
+            color_defaults,
         }
     }
 

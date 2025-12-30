@@ -4,13 +4,14 @@ mod render;
 mod term;
 
 use std::{
-    env::current_dir,
+    collections::HashMap,
     env,
+    env::current_dir,
     io::{self, Read, Result, Write, stdout},
     process::ExitCode,
     sync::atomic::Ordering,
     thread::spawn,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{
@@ -35,10 +36,10 @@ use polling::{Event, Events, Poller};
 use render::{
     TermCell, render_border_footer, render_border_frame, render_life, render_status, render_term,
 };
-use term::{Listener, TermGuard};
+use term::{ColorDefaults, Listener, TermGuard};
 use tokio::{
     select,
-    time::{Duration, sleep},
+    time::sleep,
 };
 
 fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
@@ -87,14 +88,14 @@ fn parse_osc_rgb(content: &str) -> Option<Rgb> {
     Some(Rgb { r, g, b })
 }
 
-fn parse_osc_color(content: &[u8]) -> Option<(u8, Rgb)> {
+fn parse_osc_color(content: &[u8]) -> Option<(u8, Option<Rgb>)> {
     let text = std::str::from_utf8(content).ok()?;
     let (code, rest) = text.split_once(';')?;
     let code: u8 = code.parse().ok()?;
     if !matches!(code, 10 | 11 | 12) {
         return None;
     }
-    parse_osc_rgb(rest).map(|rgb| (code, rgb))
+    Some((code, parse_osc_rgb(rest)))
 }
 
 fn extract_osc_colors(buf: &mut Vec<u8>, probe: &mut ProbeResult) {
@@ -126,18 +127,24 @@ fn extract_osc_colors(buf: &mut Vec<u8>, probe: &mut ProbeResult) {
             if let Some((code, rgb)) = parse_osc_color(content) {
                 match code {
                     10 => {
-                        probe.fg.get_or_insert(rgb);
+                        if let Some(rgb) = rgb {
+                            probe.fg.get_or_insert(rgb);
+                        }
                     }
                     11 => {
-                        probe.bg.get_or_insert(rgb);
+                        if let Some(rgb) = rgb {
+                            probe.bg.get_or_insert(rgb);
+                        }
                     }
                     12 => {
-                        probe.cursor.get_or_insert(rgb);
+                        if let Some(rgb) = rgb {
+                            probe.cursor.get_or_insert(rgb);
+                        }
                     }
                     _ => {}
                 }
+                ranges.push(i..end);
             }
-            ranges.push(i..end);
             i = end;
         } else {
             i += 1;
@@ -214,17 +221,19 @@ fn probe_terminal_colors() -> ProbeResult {
         Err(_) => return probe,
     };
     let key = 1;
-    let _ = unsafe { poller.add(&stdin, Event::readable(key)) };
+    if unsafe { poller.add(&stdin, Event::readable(key)) }.is_err() {
+        return probe;
+    }
     let mut events = Events::new();
     let start = Instant::now();
-    let timeout = tokio::time::Duration::from_millis(200);
+    let timeout = Duration::from_millis(200);
     let mut buf = Vec::new();
 
     while start.elapsed() < timeout
         && !(probe.fg.is_some() && probe.bg.is_some() && probe.cursor.is_some())
     {
         let remaining = timeout.saturating_sub(start.elapsed());
-        let wait = remaining.min(tokio::time::Duration::from_millis(50));
+        let wait = remaining.min(Duration::from_millis(50));
         let _ = poller.wait(&mut events, Some(wait));
         let mut readable = false;
         for event in events.iter() {
@@ -255,6 +264,27 @@ fn probe_terminal_colors() -> ProbeResult {
     probe
 }
 
+fn rgb_hex(rgb: Rgb) -> String {
+    format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b)
+}
+
+fn apply_probe_color(
+    key: &str,
+    probe: Option<Rgb>,
+    defaults: &mut ColorDefaults,
+    extra_env: &mut HashMap<String, String>,
+    set_default: fn(&mut ColorDefaults, Rgb),
+) {
+    if let Ok(value) = env::var(key) {
+        extra_env.insert(key.to_string(), value);
+        return;
+    }
+    if let Some(rgb) = probe {
+        set_default(defaults, rgb);
+        extra_env.insert(key.to_string(), rgb_hex(rgb));
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     match run().await {
@@ -267,36 +297,17 @@ async fn run() -> Result<i32> {
     let args = Args::parse();
     let cmd_name = args.cmd.join(" ");
     let probe = probe_terminal_colors();
-    let mut extra_env = std::collections::HashMap::from([("TERM".into(), "xterm-256color".into())]);
-    if env::var_os("LIFE_FG").is_none() {
-        if let Some(rgb) = probe.fg {
-            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
-            unsafe {
-                env::set_var("LIFE_FG", &value);
-            }
-        }
-    }
-    if env::var_os("LIFE_BG").is_none() {
-        if let Some(rgb) = probe.bg {
-            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
-            unsafe {
-                env::set_var("LIFE_BG", &value);
-            }
-        }
-    }
-    if env::var_os("LIFE_CURSOR").is_none() {
-        if let Some(rgb) = probe.cursor {
-            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
-            unsafe {
-                env::set_var("LIFE_CURSOR", &value);
-            }
-        }
-    }
-    for key in ["LIFE_FG", "LIFE_BG", "LIFE_CURSOR"] {
-        if let Ok(value) = env::var(key) {
-            extra_env.insert(key.to_string(), value);
-        }
-    }
+    let mut extra_env = HashMap::from([("TERM".into(), "xterm-256color".into())]);
+    let mut color_defaults = ColorDefaults::from_env();
+    apply_probe_color("LIFE_FG", probe.fg, &mut color_defaults, &mut extra_env, |d, rgb| d.fg = rgb);
+    apply_probe_color("LIFE_BG", probe.bg, &mut color_defaults, &mut extra_env, |d, rgb| d.bg = rgb);
+    apply_probe_color(
+        "LIFE_CURSOR",
+        probe.cursor,
+        &mut color_defaults,
+        &mut extra_env,
+        |d, rgb| d.cursor = rgb,
+    );
     let initial_input = probe.buffered_input;
     let (tw, th) = size()?;
     let (mut lw, mut rw, mut ph) =
@@ -313,7 +324,7 @@ async fn run() -> Result<i32> {
     let _guard = TermGuard::new()?;
     let mut out = stdout();
 
-    let listener = Listener::new();
+    let listener = Listener::with_colors(color_defaults);
     let term = std::sync::Arc::new(FairMutex::new(Term::new(
         Config::default(),
         &TermSize::new(lw, ph),

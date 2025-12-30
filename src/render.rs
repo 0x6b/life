@@ -29,19 +29,31 @@ fn life_color(age: u8) -> Color {
     Color::Rgb { r: v, g: v, b: v }
 }
 
-fn palette_color(colors: &Colors, named: NamedColor) -> Option<Color> {
-    colors[named]
-        .as_ref()
-        .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
+struct VteColorRef<'a> {
+    color: VteColor,
+    palette: &'a Colors,
 }
 
-fn vte_color(c: VteColor, colors: &Colors) -> Color {
-    match c {
-        VteColor::Named(n) => {
-            if let Some(color) = palette_color(colors, n) {
-                return color;
-            }
-            match n {
+impl<'a> VteColorRef<'a> {
+    fn new(color: VteColor, palette: &'a Colors) -> Self {
+        Self { color, palette }
+    }
+}
+
+impl<'a> From<VteColorRef<'a>> for Color {
+    fn from(input: VteColorRef<'a>) -> Self {
+        let palette_color = |named: NamedColor| {
+            input
+                .palette[named]
+                .as_ref()
+                .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
+        };
+        match input.color {
+            VteColor::Named(n) => {
+                if let Some(color) = palette_color(n) {
+                    return color;
+                }
+                match n {
                 NamedColor::Black => Color::Black,
                 NamedColor::Red => Color::DarkRed,
                 NamedColor::Green => Color::DarkGreen,
@@ -72,12 +84,13 @@ fn vte_color(c: VteColor, colors: &Colors) -> Color {
                 | NamedColor::BrightForeground
                 | NamedColor::DimForeground => Color::Reset,
             }
+            }
+            VteColor::Spec(rgb) => Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b },
+            VteColor::Indexed(i) => input.palette[i as usize]
+                .as_ref()
+                .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
+                .unwrap_or(Color::AnsiValue(i)),
         }
-        VteColor::Spec(rgb) => Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b },
-        VteColor::Indexed(i) => colors[i as usize]
-            .as_ref()
-            .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
-            .unwrap_or(Color::AnsiValue(i)),
     }
 }
 
@@ -126,8 +139,8 @@ pub fn render_term<W: Write, T: EventListener>(
                     if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                         continue;
                     }
-                    let mut fg = vte_color(cell.fg, colors);
-                    let mut bg = vte_color(cell.bg, colors);
+                    let mut fg = Color::from(VteColorRef::new(cell.fg, colors));
+                    let mut bg = Color::from(VteColorRef::new(cell.bg, colors));
                     if cell.flags.contains(Flags::INVERSE) {
                         std::mem::swap(&mut fg, &mut bg);
                     }
