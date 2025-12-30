@@ -16,8 +16,12 @@ use args::Args;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = Args::parse();
-    match App::new(args).and_then(|app| tokio::runtime::Handle::current().block_on(app.run())) {
+    match run(args).await {
         Ok(code) => ExitCode::from(code as u8),
         Err(_) => ExitCode::FAILURE,
     }
+}
+
+async fn run(args: Args) -> Result<i32> {
+    App::new(args)?.run().await
 }
