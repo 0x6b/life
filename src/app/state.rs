@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bitflags::bitflags;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Active,
     Inactive,

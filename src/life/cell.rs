@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CellAge(u8);
 
 impl CellAge {
@@ -13,8 +13,10 @@ impl CellAge {
     pub fn increment(self) -> Self {
         Self(self.0.saturating_add(1))
     }
+}
 
-    pub fn from_bool(alive: bool) -> Self {
+impl From<bool> for CellAge {
+    fn from(alive: bool) -> Self {
         Self(alive as u8)
     }
 }

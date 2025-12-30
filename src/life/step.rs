@@ -1,6 +1,14 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub enum StepOutcome {
     Normal,
     Stale,
+}
+
+impl StepOutcome {
+    pub fn is_stale(self) -> bool {
+        matches!(self, Self::Stale)
+    }
 }
 
 pub(super) struct Staleness(usize);
