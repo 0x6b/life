@@ -6,7 +6,7 @@ use crossterm::{
     style::{Color, ResetColor, SetForegroundColor},
 };
 
-use super::RenderMode;
+use super::{RenderMode, RenderStrategy};
 use crate::life::{BrailleCell, Generation, Life};
 
 impl BrailleCell {
@@ -62,14 +62,14 @@ pub fn render_border_footer<W: Write>(
     Ok(())
 }
 
-pub fn render_life<W: Write>(
+pub fn render_life<W: Write, S: RenderStrategy>(
     out: &mut W,
     life: &Life,
     prev: &mut [BrailleCell],
     x: u16,
     tw: usize,
     th: usize,
-    mode: RenderMode,
+    mode: RenderMode<S>,
 ) -> Result<()> {
     for ty in 0..th {
         let row = &mut prev[ty * tw..][..tw];

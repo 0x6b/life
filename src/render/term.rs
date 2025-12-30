@@ -18,7 +18,7 @@ use crossterm::{
 };
 
 use super::{
-    RenderMode,
+    RenderMode, RenderStrategy,
     cell::{CellStyle, TermCell},
 };
 use crate::color::vte_to_crossterm;
@@ -36,13 +36,13 @@ pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>
     })
 }
 
-pub fn render_term<W: Write, T: EventListener>(
+pub fn render_term<W: Write, T: EventListener, S: RenderStrategy>(
     out: &mut W,
     term: &Term<T>,
     prev: &mut [TermCell],
     w: usize,
     h: usize,
-    mode: RenderMode,
+    mode: RenderMode<S>,
 ) -> Result<()> {
     let grid = term.grid();
     let colors = term.colors();
