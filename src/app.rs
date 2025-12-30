@@ -30,7 +30,7 @@ use crate::{
     color::ColorProbe,
     input::encode_key,
     layout::Layout,
-    life::Life,
+    life::{Life, StepOutcome},
     render::{
         TermCell, palette_changed, render_border_footer, render_border_frame, render_life,
         render_status, render_term,
@@ -216,7 +216,7 @@ impl App {
         let mut life_dirty = false;
         if self.life_ticker.tick() {
             life_dirty = true;
-            if self.life.step() {
+            if matches!(self.life.step(), StepOutcome::Stale) {
                 self.life.randomize();
                 self.dirty |= DirtyFlags::REDRAW;
             }
