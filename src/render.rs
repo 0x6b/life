@@ -113,18 +113,11 @@ pub struct TermCell {
     pub fg: Color,
     pub bg: Color,
     pub flags: u8,
-    pub cursor: bool,
 }
 
 impl Default for TermCell {
     fn default() -> Self {
-        Self {
-            c: ' ',
-            fg: Color::Reset,
-            bg: Color::Reset,
-            flags: 0,
-            cursor: false,
-        }
+        Self { c: ' ', fg: Color::Reset, bg: Color::Reset, flags: 0 }
     }
 }
 
@@ -137,7 +130,6 @@ pub fn render_term<W: Write, T: EventListener>(
     force: bool,
 ) -> Result<()> {
     let grid = term.grid();
-    let cursor = term.grid().cursor.point;
     let colors = term.colors();
     for row in 0..h {
         let line_idx = Line(row as i32);
@@ -145,7 +137,6 @@ pub fn render_term<W: Write, T: EventListener>(
             if line_idx.0 < grid.screen_lines() as i32 { Some(&grid[line_idx]) } else { None };
         for col in 0..w {
             let idx = row * w + col;
-            let is_cursor = cursor.line.0 == row as i32 && cursor.column.0 == col;
             let cur = if let Some(line) = line {
                 if col < grid.columns() {
                     let cell = &line[Column(col)];
@@ -166,13 +157,12 @@ pub fn render_term<W: Write, T: EventListener>(
                         fg,
                         bg,
                         flags,
-                        cursor: is_cursor,
                     }
                 } else {
-                    TermCell { c: ' ', cursor: is_cursor, ..Default::default() }
+                    TermCell { c: ' ', ..Default::default() }
                 }
             } else {
-                TermCell { c: ' ', cursor: is_cursor, ..Default::default() }
+                TermCell { c: ' ', ..Default::default() }
             };
             if !force && prev[idx] == cur {
                 continue;
