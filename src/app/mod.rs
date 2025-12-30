@@ -18,7 +18,7 @@ use tokio::{select, time::sleep};
 
 use crate::{
     layout::Layout,
-    life::{Life, StepOutcome},
+    life::Life,
     render::TermCell,
     term::{TermGuard, TermListener},
 };
@@ -75,7 +75,7 @@ impl App {
         let mut life_dirty = false;
         if self.life_stepper.tick() {
             life_dirty = true;
-            if matches!(self.life.step(), StepOutcome::Stale) {
+            if self.life.step().is_stale() {
                 self.life.randomize();
                 self.dirty |= DirtyFlags::REDRAW;
             }
