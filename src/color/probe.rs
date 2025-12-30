@@ -12,42 +12,58 @@ use super::{
     osc::{OscColorKind, OscColorResponse},
 };
 
+struct ProbeFlags;
+
+impl ProbeFlags {
+    const FG: u8 = 0b001;
+    const BG: u8 = 0b010;
+    const CURSOR: u8 = 0b100;
+    const ALL: u8 = Self::FG | Self::BG | Self::CURSOR;
+}
+
 #[derive(Default)]
 pub(super) struct ProbeColors {
-    fg: Option<Rgb>,
-    bg: Option<Rgb>,
-    cursor: Option<Rgb>,
+    received: u8,
+    fg: Rgb,
+    bg: Rgb,
+    cursor: Rgb,
 }
 
 impl ProbeColors {
     fn is_complete(&self) -> bool {
-        self.fg.is_some() && self.bg.is_some() && self.cursor.is_some()
+        self.received == ProbeFlags::ALL
     }
 
     pub(super) fn apply(&mut self, response: OscColorResponse) {
-        match (response.kind, response.rgb) {
-            (OscColorKind::Foreground, Some(rgb)) => {
-                self.fg.get_or_insert(rgb);
+        let Some(rgb) = response.rgb else { return };
+        let flag = match response.kind {
+            OscColorKind::Foreground => ProbeFlags::FG,
+            OscColorKind::Background => ProbeFlags::BG,
+            OscColorKind::Cursor => ProbeFlags::CURSOR,
+        };
+        if self.received & flag == 0 {
+            self.received |= flag;
+            match response.kind {
+                OscColorKind::Foreground => self.fg = rgb,
+                OscColorKind::Background => self.bg = rgb,
+                OscColorKind::Cursor => self.cursor = rgb,
             }
-            (OscColorKind::Background, Some(rgb)) => {
-                self.bg.get_or_insert(rgb);
-            }
-            (OscColorKind::Cursor, Some(rgb)) => {
-                self.cursor.get_or_insert(rgb);
-            }
-            _ => {}
         }
     }
 
     pub(super) fn into_defaults(self) -> ColorDefaults {
         let mut d = ColorDefaults::default();
-        if let Some(fg) = self.fg {
-            d.fg = fg;
+        if self.received & ProbeFlags::FG != 0 {
+            d.fg = self.fg;
         }
-        if let Some(bg) = self.bg {
-            d.bg = bg;
+        if self.received & ProbeFlags::BG != 0 {
+            d.bg = self.bg;
         }
-        d.cursor = self.cursor.or(self.fg).unwrap_or(d.cursor);
+        if self.received & ProbeFlags::CURSOR != 0 {
+            d.cursor = self.cursor;
+        } else if self.received & ProbeFlags::FG != 0 {
+            d.cursor = self.fg;
+        }
         d
     }
 }
