@@ -1,16 +1,27 @@
 use std::{
-    collections::VecDeque,
     env::current_dir,
-    io::{BufRead, BufReader, Result, Write, stdout},
+    io::{Result, Write, stdout},
     mem::swap,
     process::exit,
-    result,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::spawn,
 };
 
+use alacritty_terminal::{
+    event::{Event, EventListener, WindowSize},
+    event_loop::{EventLoop, Msg},
+    grid::Dimensions,
+    sync::FairMutex,
+    term::{Config, Term, cell::Flags, test::TermSize},
+    tty,
+    vte::ansi::Color as VteColor,
+};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{Event, EventStream, KeyCode, KeyEventKind},
+    event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind},
     execute, queue,
     style::{Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
     terminal::{
@@ -19,171 +30,26 @@ use crossterm::{
     },
 };
 use futures::StreamExt;
-use portable_pty::{CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use rand::rng;
 use tokio::{
     select,
-    sync::mpsc::{UnboundedSender, unbounded_channel},
     time::{Duration, interval},
 };
-use unicode_width::UnicodeWidthChar;
-use vte::{Params, Parser, Perform};
 
 const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
 const NEIGHBORS: [(isize, isize); 8] =
     [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Style {
-    fg: Option<Color>,
-    bg: Option<Color>,
-    bold: bool,
-    dim: bool,
-    italic: bool,
-    underline: bool,
+#[derive(Clone)]
+struct Listener {
+    exited: Arc<AtomicBool>,
 }
 
-#[derive(Clone, Copy)]
-struct StyledChar {
-    ch: char,
-    style: Style,
-}
-
-#[derive(Clone, Default)]
-struct OutputLine {
-    chars: Vec<StyledChar>,
-}
-
-struct AnsiParser {
-    line: OutputLine,
-    style: Style,
-    is_stderr: bool,
-}
-
-impl AnsiParser {
-    fn new(is_stderr: bool) -> Self {
-        let style = if is_stderr {
-            Style { fg: Some(Color::Red), ..Style::default() }
-        } else {
-            Style::default()
-        };
-        Self { line: OutputLine::default(), style, is_stderr }
-    }
-
-    fn parse(mut self, bytes: &[u8]) -> OutputLine {
-        let mut parser = Parser::new();
-        parser.advance(&mut self, bytes);
-        self.line
-    }
-}
-
-impl Perform for AnsiParser {
-    fn print(&mut self, c: char) {
-        self.line.chars.push(StyledChar { ch: c, style: self.style });
-    }
-
-    fn execute(&mut self, byte: u8) {
-        if byte == b'\t' {
-            for _ in 0..4 {
-                self.line.chars.push(StyledChar { ch: ' ', style: self.style });
-            }
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        if matches!(event, Event::Exit | Event::ChildExit(_)) {
+            self.exited.store(true, Ordering::SeqCst);
         }
-    }
-
-    fn csi_dispatch(
-        &mut self,
-        params: &Params,
-        _intermediates: &[u8],
-        _ignore: bool,
-        action: char,
-    ) {
-        if action != 'm' {
-            return;
-        }
-        let mut iter = params.iter();
-        while let Some(param) = iter.next() {
-            match param {
-                [0] => {
-                    self.style = Style::default();
-                    if self.is_stderr {
-                        self.style.fg = Some(Color::Red);
-                    }
-                }
-                [1] => self.style.bold = true,
-                [2] => self.style.dim = true,
-                [3] => self.style.italic = true,
-                [4] => self.style.underline = true,
-                [22] => {
-                    self.style.bold = false;
-                    self.style.dim = false;
-                }
-                [23] => self.style.italic = false,
-                [24] => self.style.underline = false,
-                [30..=37] => self.style.fg = Some(ansi_color(param[0] - 30)),
-                [38, 5] => {
-                    if let Some([n]) = iter.next() {
-                        self.style.fg = Some(Color::AnsiValue(*n as u8));
-                    }
-                }
-                [38, 2] => {
-                    if let (Some([r]), Some([g]), Some([b])) =
-                        (iter.next(), iter.next(), iter.next())
-                    {
-                        self.style.fg = Some(Color::Rgb { r: *r as u8, g: *g as u8, b: *b as u8 });
-                    }
-                }
-                [39] => self.style.fg = None,
-                [40..=47] => self.style.bg = Some(ansi_color(param[0] - 40)),
-                [48, 5] => {
-                    if let Some([n]) = iter.next() {
-                        self.style.bg = Some(Color::AnsiValue(*n as u8));
-                    }
-                }
-                [48, 2] => {
-                    if let (Some([r]), Some([g]), Some([b])) =
-                        (iter.next(), iter.next(), iter.next())
-                    {
-                        self.style.bg = Some(Color::Rgb { r: *r as u8, g: *g as u8, b: *b as u8 });
-                    }
-                }
-                [49] => self.style.bg = None,
-                [90..=97] => self.style.fg = Some(ansi_bright_color(param[0] - 90)),
-                [100..=107] => self.style.bg = Some(ansi_bright_color(param[0] - 100)),
-                _ => {}
-            }
-        }
-    }
-
-    fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {}
-    fn unhook(&mut self) {}
-    fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {}
-    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {}
-    fn put(&mut self, _byte: u8) {}
-}
-
-fn ansi_color(n: u16) -> Color {
-    match n {
-        0 => Color::Black,
-        1 => Color::DarkRed,
-        2 => Color::DarkGreen,
-        3 => Color::DarkYellow,
-        4 => Color::DarkBlue,
-        5 => Color::DarkMagenta,
-        6 => Color::DarkCyan,
-        _ => Color::Grey,
-    }
-}
-
-fn ansi_bright_color(n: u16) -> Color {
-    match n {
-        0 => Color::DarkGrey,
-        1 => Color::Red,
-        2 => Color::Green,
-        3 => Color::Yellow,
-        4 => Color::Blue,
-        5 => Color::Magenta,
-        6 => Color::Cyan,
-        _ => Color::White,
     }
 }
 
@@ -252,18 +118,22 @@ impl Life {
         } else {
             self.stale_count = 0;
         }
-        self.stale_count >= 10
+        self.stale_count > 50
     }
 }
 
-const fn life_color(age: u8) -> Color {
-    let v = if age < 20 { 200 - age * 4 } else { 120 };
+fn life_color(age: u8) -> Color {
+    let v = match age {
+        1 => 255,
+        2 => 220,
+        3 => 190,
+        4 => 160,
+        5..=10 => 130,
+        11..=20 => 100,
+        21..=50 => 70,
+        _ => 50,
+    };
     Color::Rgb { r: v, g: v, b: v }
-}
-
-enum OutputMsg {
-    Line(OutputLine),
-    ProcessExited,
 }
 
 struct Args {
@@ -304,49 +174,81 @@ impl Args {
     }
 }
 
-fn render_output_panel<W: Write>(
+fn vte_to_crossterm_color(c: VteColor) -> Color {
+    match c {
+        VteColor::Named(n) => match n {
+            alacritty_terminal::vte::ansi::NamedColor::Black => Color::Black,
+            alacritty_terminal::vte::ansi::NamedColor::Red => Color::DarkRed,
+            alacritty_terminal::vte::ansi::NamedColor::Green => Color::DarkGreen,
+            alacritty_terminal::vte::ansi::NamedColor::Yellow => Color::DarkYellow,
+            alacritty_terminal::vte::ansi::NamedColor::Blue => Color::DarkBlue,
+            alacritty_terminal::vte::ansi::NamedColor::Magenta => Color::DarkMagenta,
+            alacritty_terminal::vte::ansi::NamedColor::Cyan => Color::DarkCyan,
+            alacritty_terminal::vte::ansi::NamedColor::White => Color::Grey,
+            alacritty_terminal::vte::ansi::NamedColor::BrightBlack => Color::DarkGrey,
+            alacritty_terminal::vte::ansi::NamedColor::BrightRed => Color::Red,
+            alacritty_terminal::vte::ansi::NamedColor::BrightGreen => Color::Green,
+            alacritty_terminal::vte::ansi::NamedColor::BrightYellow => Color::Yellow,
+            alacritty_terminal::vte::ansi::NamedColor::BrightBlue => Color::Blue,
+            alacritty_terminal::vte::ansi::NamedColor::BrightMagenta => Color::Magenta,
+            alacritty_terminal::vte::ansi::NamedColor::BrightCyan => Color::Cyan,
+            alacritty_terminal::vte::ansi::NamedColor::BrightWhite => Color::White,
+            alacritty_terminal::vte::ansi::NamedColor::Foreground => Color::Reset,
+            alacritty_terminal::vte::ansi::NamedColor::Background => Color::Reset,
+            _ => Color::Reset,
+        },
+        VteColor::Spec(rgb) => Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b },
+        VteColor::Indexed(i) => Color::AnsiValue(i),
+    }
+}
+
+fn render_term_panel<W: Write, T: EventListener>(
     out: &mut W,
-    lines: &VecDeque<OutputLine>,
+    term: &Term<T>,
     width: usize,
     height: usize,
 ) -> Result<()> {
-    let start = lines.len().saturating_sub(height);
+    let grid = term.grid();
     for row in 0..height {
         queue!(out, MoveTo(0, row as u16), SetAttribute(Attribute::Reset), ResetColor)?;
-        let mut prev = Style::default();
-        let Some(line) = lines.get(start + row) else {
+        let line_idx = alacritty_terminal::index::Line(row as i32);
+        if line_idx.0 >= grid.screen_lines() as i32 {
             write!(out, "{:width$}", "")?;
             continue;
-        };
-        let mut col = 0;
-        for sc in &line.chars {
-            let cw = sc.ch.width().unwrap_or(1);
-            if col + cw > width {
-                break;
-            }
-            if sc.style != prev {
-                queue!(out, SetForegroundColor(sc.style.fg.unwrap_or(Color::Reset)))?;
-                queue!(out, SetBackgroundColor(sc.style.bg.unwrap_or(Color::Reset)))?;
-                if sc.style.bold {
-                    queue!(out, SetAttribute(Attribute::Bold))?;
-                }
-                if sc.style.dim {
-                    queue!(out, SetAttribute(Attribute::Dim))?;
-                }
-                if sc.style.italic {
-                    queue!(out, SetAttribute(Attribute::Italic))?;
-                }
-                if sc.style.underline {
-                    queue!(out, SetAttribute(Attribute::Underlined))?;
-                }
-                prev = sc.style;
-            }
-            write!(out, "{}", sc.ch)?;
-            col += cw;
         }
-        if col < width {
-            queue!(out, ResetColor, SetAttribute(Attribute::Reset))?;
-            write!(out, "{:w$}", "", w = width - col)?;
+        let line = &grid[line_idx];
+        for col in 0..width {
+            let col_idx = alacritty_terminal::index::Column(col);
+            if col >= grid.columns() {
+                write!(out, " ")?;
+                continue;
+            }
+            let cell = &line[col_idx];
+
+            let fg = vte_to_crossterm_color(cell.fg);
+            let bg = vte_to_crossterm_color(cell.bg);
+            queue!(out, SetForegroundColor(fg), SetBackgroundColor(bg))?;
+
+            if cell.flags.contains(Flags::BOLD) {
+                queue!(out, SetAttribute(Attribute::Bold))?;
+            }
+            if cell.flags.contains(Flags::DIM) {
+                queue!(out, SetAttribute(Attribute::Dim))?;
+            }
+            if cell.flags.contains(Flags::ITALIC) {
+                queue!(out, SetAttribute(Attribute::Italic))?;
+            }
+            if cell.flags.contains(Flags::UNDERLINE) {
+                queue!(out, SetAttribute(Attribute::Underlined))?;
+            }
+
+            let c = if cell.c == '\0' || cell.c == ' ' { ' ' } else { cell.c };
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            write!(out, "{}", c)?;
+
+            queue!(out, SetAttribute(Attribute::Reset), ResetColor)?;
         }
     }
     Ok(())
@@ -378,44 +280,12 @@ fn render_life_panel<W: Write>(
     Ok(())
 }
 
-fn spawn_pty_command(
-    cmd: &[String],
-    cols: u16,
-    rows: u16,
-    tx: UnboundedSender<OutputMsg>,
-) -> result::Result<Box<dyn MasterPty + Send>, Box<dyn std::error::Error + Send + Sync>> {
-    let pair = NativePtySystem::default().openpty(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    })?;
-    let mut command = if cmd.len() == 1 && cmd[0].contains(' ') {
-        let mut c = CommandBuilder::new("sh");
-        c.args(["-c", &cmd[0]]);
-        c
-    } else {
-        let mut c = CommandBuilder::new(&cmd[0]);
-        c.args(&cmd[1..]);
-        c
-    };
-    command.env("TERM", "xterm-256color");
-    if let Ok(cwd) = current_dir() {
-        command.cwd(cwd);
-    }
+fn make_window_size(cols: u16, rows: u16) -> WindowSize {
+    WindowSize { num_cols: cols, num_lines: rows, cell_width: 1, cell_height: 1 }
+}
 
-    let mut child = pair.slave.spawn_command(command)?;
-    drop(pair.slave);
-    let reader = pair.master.try_clone_reader()?;
-
-    spawn(move || {
-        for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            let _ = tx.send(OutputMsg::Line(AnsiParser::new(false).parse(line.as_bytes())));
-        }
-        let _ = child.wait();
-        let _ = tx.send(OutputMsg::ProcessExited);
-    });
-    Ok(pair.master)
+fn make_term_size(cols: usize, rows: usize) -> TermSize {
+    TermSize::new(cols, rows)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -428,27 +298,61 @@ async fn main() -> Result<()> {
     let panel_height = term_h as usize - 1;
 
     let mut life = Life::new(right_width * 2, panel_height * 4);
+    life.randomize();
     let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); right_width * panel_height].into();
-
-    let mut output_lines: VecDeque<OutputLine> = VecDeque::new();
-    let max_lines = panel_height * 2;
 
     let mut out = stdout();
     execute!(out, EnterAlternateScreen, Hide, Clear(ClearType::All))?;
     enable_raw_mode()?;
 
-    let (tx, mut rx) = unbounded_channel();
-    let pty_master = match spawn_pty_command(&args.command, left_width as u16, panel_height as u16, tx) {
-        Ok(master) => master,
+    let window_size = make_window_size(left_width as u16, panel_height as u16);
+    let term_size = make_term_size(left_width, panel_height);
+
+    let exited = Arc::new(AtomicBool::new(false));
+    let listener = Listener { exited: Arc::clone(&exited) };
+
+    let config = Config::default();
+    let term = Arc::new(FairMutex::new(Term::new(config, &term_size, listener.clone())));
+
+    let shell = if args.command.len() == 1 && args.command[0].contains(' ') {
+        tty::Shell::new("sh".into(), vec!["-c".into(), args.command[0].clone()])
+    } else {
+        tty::Shell::new(args.command[0].clone(), args.command[1..].to_vec())
+    };
+
+    let pty_config = tty::Options {
+        shell: Some(shell),
+        working_directory: current_dir().ok(),
+        drain_on_exit: false,
+        env: [("TERM".into(), "xterm-256color".into())].into_iter().collect(),
+    };
+
+    let pty = match tty::new(&pty_config, window_size, 0) {
+        Ok(p) => p,
         Err(e) => {
             disable_raw_mode()?;
             execute!(out, LeaveAlternateScreen, Show)?;
-            eprintln!("Failed to spawn command: {e}");
+            eprintln!("Failed to create pty: {e}");
             exit(1);
         }
     };
 
+    let event_loop =
+        EventLoop::new(Arc::clone(&term), listener, pty, pty_config.drain_on_exit, false);
+    let event_loop = match event_loop {
+        Ok(el) => el,
+        Err(e) => {
+            disable_raw_mode()?;
+            execute!(out, LeaveAlternateScreen, Show)?;
+            eprintln!("Failed to create event loop: {e}");
+            exit(1);
+        }
+    };
+    let loop_tx = event_loop.channel();
+    let _pty_join_handle = spawn(move || event_loop.spawn().join());
+
     let mut life_interval = interval(Duration::from_millis(args.life_delay));
+    let mut term_refresh = interval(Duration::from_millis(16));
     let mut event_stream = EventStream::new();
     let mut force_life_redraw = true;
     let mut current_left_width = left_width;
@@ -476,35 +380,36 @@ async fn main() -> Result<()> {
                     force_life_redraw = false;
                     out.flush()?;
                 }
-                msg = rx.recv() => {
-                    match msg {
-                        Some(OutputMsg::Line(line)) => {
-                            output_lines.push_back(line);
-                            while output_lines.len() > max_lines { output_lines.pop_front(); }
-                            render_output_panel(&mut out, &output_lines, current_left_width.saturating_sub(1), current_panel_height)?;
-                            out.flush()?;
-                        }
-                        Some(OutputMsg::ProcessExited) => break,
-                        None => {}
+                _ = term_refresh.tick() => {
+                    if exited.load(Ordering::SeqCst) {
+                        break;
                     }
+                    {
+                        let t = term.lock();
+                        render_term_panel(&mut out, &t, current_left_width.saturating_sub(1), current_panel_height)?;
+                    }
+                    out.flush()?;
                 }
                 event = event_stream.next() => {
                     match event {
-                        Some(Ok(Event::Key(k))) if k.kind == KeyEventKind::Press => match k.code {
+                        Some(Ok(CtEvent::Key(k))) if k.kind == KeyEventKind::Press => match k.code {
                             KeyCode::Char('q') | KeyCode::Esc => break,
                             KeyCode::Char('r') => { life.randomize(); force_life_redraw = true; }
                             _ => {}
                         }
-                        Some(Ok(Event::Resize(w, h))) => {
+                        Some(Ok(CtEvent::Resize(w, h))) => {
                             current_left_width = w as usize * 3 / 4;
                             current_right_width = w as usize - current_left_width;
                             current_panel_height = h as usize - 1;
-                            let _ = pty_master.resize(PtySize {
-                                rows: current_panel_height as u16,
-                                cols: current_left_width as u16,
-                                pixel_width: 0,
-                                pixel_height: 0,
-                            });
+
+                            let new_window_size = make_window_size(current_left_width as u16, current_panel_height as u16);
+                            let new_term_size = make_term_size(current_left_width, current_panel_height);
+                            let _ = loop_tx.send(Msg::Resize(new_window_size));
+                            {
+                                let mut t = term.lock();
+                                t.resize(new_term_size);
+                            }
+
                             life = Life::new(current_right_width * 2, current_panel_height * 4);
                             life.randomize();
                             life_prev = vec![(' ', 0); current_right_width * current_panel_height].into();
