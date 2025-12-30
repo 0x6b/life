@@ -23,19 +23,22 @@ impl ColorProbe {
         self.remove_ranges(&ranges);
     }
 
-    fn find_osc_sequence(&self, start: usize) -> Option<(usize, &[u8])> {
-        if self.buffer.get(start..start + 2) != Some(&[0x1b, b']']) {
-            return self.find_osc_sequence(start + 1).or(None);
-        }
-        let mut j = start + 2;
-        while j < self.buffer.len() {
-            if self.buffer[j] == 0x07 {
-                return Some((j + 1, &self.buffer[start + 2..j]));
+    fn find_osc_sequence(&self, mut i: usize) -> Option<(usize, &[u8])> {
+        while i + 1 < self.buffer.len() {
+            if self.buffer[i] == 0x1b && self.buffer[i + 1] == b']' {
+                let mut j = i + 2;
+                while j < self.buffer.len() {
+                    if self.buffer[j] == 0x07 {
+                        return Some((j + 1, &self.buffer[i + 2..j]));
+                    }
+                    if self.buffer[j] == 0x1b && self.buffer.get(j + 1) == Some(&b'\\') {
+                        return Some((j + 2, &self.buffer[i + 2..j]));
+                    }
+                    j += 1;
+                }
+                return None;
             }
-            if self.buffer[j] == 0x1b && self.buffer.get(j + 1) == Some(&b'\\') {
-                return Some((j + 2, &self.buffer[start + 2..j]));
-            }
-            j += 1;
+            i += 1;
         }
         None
     }
