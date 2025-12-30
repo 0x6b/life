@@ -46,14 +46,14 @@ impl App {
         render_border_frame(
             &mut self.out,
             self.layout.life_x(),
-            self.layout.life_w,
+            self.layout.life.w,
             self.layout.box_h,
         )?;
         render_status(
             &mut self.out,
             self.layout.life_x(),
             self.layout.box_h as u16,
-            self.layout.life_w,
+            self.layout.life.w,
             &self.cmd_name,
         )?;
         self.dirty.remove(super::state::DirtyFlags::BORDER);
@@ -77,8 +77,7 @@ impl Renderer<Result<()>> for TermRenderer<'_> {
             &mut self.app.out,
             &self.app.term.lock(),
             &mut self.app.term_prev,
-            self.app.layout.term_w,
-            self.app.layout.term_h,
+            self.app.layout.term,
             mode,
         )
     }
@@ -93,7 +92,7 @@ impl Renderer<Result<()>> for LifeRenderer<'_> {
         render_border_footer(
             &mut self.app.out,
             self.app.layout.life_x(),
-            self.app.layout.life_w,
+            self.app.layout.life.w,
             self.app.layout.box_h,
             self.app.life.generation,
         )?;
@@ -103,8 +102,7 @@ impl Renderer<Result<()>> for LifeRenderer<'_> {
             &self.app.life,
             &mut self.app.life_prev,
             self.app.layout.life_x(),
-            self.app.layout.life_w,
-            self.app.layout.life_h,
+            self.app.layout.life,
             mode,
         )
     }

@@ -21,7 +21,7 @@ use super::{
     RenderMode, RenderStrategy,
     cell::{CellStyle, TermCell},
 };
-use crate::color::vte_to_crossterm;
+use crate::{color::vte_to_crossterm, layout::Size};
 
 pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
     let colors = term.colors();
@@ -40,22 +40,21 @@ pub fn render_term<W: Write, T: EventListener, S: RenderStrategy>(
     out: &mut W,
     term: &Term<T>,
     prev: &mut [TermCell],
-    w: usize,
-    h: usize,
+    size: Size,
     mode: RenderMode<S>,
 ) -> Result<()> {
     let grid = term.grid();
     let colors = term.colors();
 
-    for row in 0..h {
+    for row in 0..size.h {
         let line = Line(row as i32);
         let line = if line.0 < grid.screen_lines() as i32 { Some(&grid[line]) } else { None };
 
-        for col in 0..w {
+        for col in 0..size.w {
             let Some(cur) = build_cell(line, col, grid.columns(), colors) else {
                 continue;
             };
-            let idx = row * w + col;
+            let idx = row * size.w + col;
             if !mode.should_render(&prev[idx], &cur) {
                 continue;
             }

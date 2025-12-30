@@ -7,7 +7,7 @@ use crossterm::{
 };
 
 use super::{RenderMode, RenderStrategy};
-use crate::life::{BrailleCell, Generation, Life};
+use crate::{layout::Size, life::{BrailleCell, Generation, Life}};
 
 impl BrailleCell {
     fn color(self) -> Color {
@@ -67,12 +67,11 @@ pub fn render_life<W: Write, S: RenderStrategy>(
     life: &Life,
     prev: &mut [BrailleCell],
     x: u16,
-    tw: usize,
-    th: usize,
+    size: Size,
     mode: RenderMode<S>,
 ) -> Result<()> {
-    for ty in 0..th {
-        let row = &mut prev[ty * tw..][..tw];
+    for ty in 0..size.h {
+        let row = &mut prev[ty * size.w..][..size.w];
         for (tx, p) in row.iter_mut().enumerate() {
             let cur = life.braille(tx, ty);
             if !mode.should_render(p, &cur) {

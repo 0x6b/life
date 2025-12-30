@@ -36,9 +36,9 @@ impl App {
         let (tw, th) = size()?;
         let layout = Layout::from_size(tw, th);
 
-        let life = Life::new_randomized(layout.life_cell_w(), layout.life_cell_h());
-        let life_prev = vec![BrailleCell::default(); layout.life_w * layout.life_h].into();
-        let term_prev = vec![TermCell::default(); layout.term_w * layout.term_h].into();
+        let life = Life::new_randomized(layout.life_cells.w, layout.life_cells.h);
+        let life_prev = vec![BrailleCell::default(); layout.life.area()].into();
+        let term_prev = vec![TermCell::default(); layout.term.area()].into();
         let palette_prev = vec![None; COUNT].into();
 
         let guard = TermGuard::new()?;
@@ -47,14 +47,14 @@ impl App {
         let listener = TermListener::with_colors(probe.defaults);
         let term = Arc::new(FairMutex::new(Term::new(
             Config::default(),
-            &TermSize::new(layout.term_w, layout.term_h),
+            &TermSize::new(layout.term.w, layout.term.h),
             listener.clone(),
         )));
 
         let shell = Self::build_shell(&args.cmd);
         let win = WindowSize {
-            num_cols: layout.term_w as u16,
-            num_lines: layout.term_h as u16,
+            num_cols: layout.term.w as u16,
+            num_lines: layout.term.h as u16,
             cell_width: 1,
             cell_height: 1,
         };

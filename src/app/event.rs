@@ -57,20 +57,19 @@ impl App {
         self.layout = Layout::from_size(w, h);
 
         let win = WindowSize {
-            num_cols: self.layout.term_w as u16,
-            num_lines: self.layout.term_h as u16,
+            num_cols: self.layout.term.w as u16,
+            num_lines: self.layout.term.h as u16,
             cell_width: 1,
             cell_height: 1,
         };
         let _ = self.tx.send(Msg::Resize(win));
         self.term
             .lock()
-            .resize(TermSize::new(self.layout.term_w, self.layout.term_h));
+            .resize(TermSize::new(self.layout.term.w, self.layout.term.h));
 
-        self.life = Life::new_randomized(self.layout.life_cell_w(), self.layout.life_cell_h());
-        self.life_prev =
-            vec![BrailleCell::default(); self.layout.life_w * self.layout.life_h].into();
-        self.term_prev = vec![TermCell::default(); self.layout.term_w * self.layout.term_h].into();
+        self.life = Life::new_randomized(self.layout.life_cells.w, self.layout.life_cells.h);
+        self.life_prev = vec![BrailleCell::default(); self.layout.life.area()].into();
+        self.term_prev = vec![TermCell::default(); self.layout.term.area()].into();
 
         execute!(self.out, Clear(ClearType::All))?;
         self.dirty = DirtyFlags::REDRAW | DirtyFlags::BORDER;
