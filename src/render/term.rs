@@ -24,16 +24,17 @@ use super::cell::{CellFlags, CellStyle, TermCell};
 use crate::color::vte_to_crossterm;
 
 pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
-    let colors = term.colors();
-    let mut changed = false;
-    for i in 0..COUNT {
-        let cur = colors[i];
-        if prev[i] != cur {
-            prev[i] = cur;
-            changed = true;
-        }
-    }
-    changed
+    term.colors()
+        .iter()
+        .zip(prev.iter_mut())
+        .fold(false, |changed, (cur, prev_slot)| {
+            if *prev_slot != *cur {
+                *prev_slot = *cur;
+                true
+            } else {
+                changed
+            }
+        })
 }
 
 pub fn render_term<W: Write, T: EventListener>(
