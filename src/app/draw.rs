@@ -5,7 +5,7 @@ use crossterm::{
     queue,
 };
 
-use super::{App, state::DirtyFlags};
+use super::App;
 use crate::render::{
     DynRenderMode, RenderMode, RenderStrategy, Renderer, palette_changed, render_border_footer,
     render_border_frame, render_life, render_status, render_term,
@@ -13,19 +13,16 @@ use crate::render::{
 
 impl App {
     pub fn draw(&mut self, life_dirty: bool) -> Result<()> {
-        let force = self.dirty.contains(DirtyFlags::REDRAW);
-        let draw_term = force || self.dirty.contains(DirtyFlags::TERM);
-        let draw_life = force || life_dirty;
-
-        let mode = if force { DynRenderMode::Force } else { DynRenderMode::Normal };
+        let plan = self.dirty.plan(life_dirty);
+        let mode = if plan.force { DynRenderMode::Force } else { DynRenderMode::Normal };
 
         queue!(self.out, Hide)?;
 
-        if draw_term {
+        if plan.term {
             mode.apply(TermRenderer { app: self })?;
         }
-        if draw_life {
-            mode.apply(LifeRenderer { app: self })?;
+        if plan.life {
+            mode.apply(LifeRenderer { app: self, draw_border: plan.border })?;
         }
 
         let cursor = self.term.lock().grid().cursor.point;
@@ -36,13 +33,13 @@ impl App {
             Show
         )?;
 
-        self.dirty.remove(DirtyFlags::REDRAW | DirtyFlags::TERM);
+        self.dirty.clear_frame();
         self.out.flush()
     }
 
     pub fn check_palette(&mut self) {
         if palette_changed(&self.term.lock(), &mut self.palette_prev) {
-            self.dirty |= DirtyFlags::REDRAW;
+            self.dirty |= super::state::DirtyFlags::REDRAW;
         }
     }
 }
@@ -66,11 +63,12 @@ impl Renderer<Result<()>> for TermRenderer<'_> {
 
 struct LifeRenderer<'a> {
     app: &'a mut App,
+    draw_border: bool,
 }
 
 impl Renderer<Result<()>> for LifeRenderer<'_> {
     fn render<S: RenderStrategy>(self, mode: RenderMode<S>) -> Result<()> {
-        if self.app.dirty.contains(DirtyFlags::BORDER) {
+        if self.draw_border {
             render_border_frame(
                 &mut self.app.out,
                 self.app.layout.life_x(),
@@ -84,7 +82,7 @@ impl Renderer<Result<()>> for LifeRenderer<'_> {
                 self.app.layout.life_w,
                 &self.app.cmd_name,
             )?;
-            self.app.dirty.remove(DirtyFlags::BORDER);
+            self.app.dirty.remove(super::state::DirtyFlags::BORDER);
         }
 
         render_border_footer(

@@ -90,6 +90,30 @@ bitflags! {
     }
 }
 
+impl DirtyFlags {
+    pub fn plan(self, life_dirty: bool) -> DrawPlan {
+        let force = self.contains(Self::REDRAW);
+        DrawPlan {
+            term: force || self.contains(Self::TERM),
+            life: force || life_dirty,
+            border: self.contains(Self::BORDER),
+            force,
+        }
+    }
+
+    pub fn clear_frame(&mut self) {
+        self.remove(Self::REDRAW | Self::TERM);
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DrawPlan {
+    pub term: bool,
+    pub life: bool,
+    pub border: bool,
+    pub force: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LifeStepper(u8);
 
