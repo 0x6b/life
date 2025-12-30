@@ -19,7 +19,7 @@ use crossterm::{
     },
 };
 use futures::StreamExt;
-use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+use portable_pty::{CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use rand::rng;
 use tokio::{
     select,
@@ -380,11 +380,13 @@ fn render_life_panel<W: Write>(
 
 fn spawn_pty_command(
     cmd: &[String],
+    cols: u16,
+    rows: u16,
     tx: UnboundedSender<OutputMsg>,
-) -> result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> result::Result<Box<dyn MasterPty + Send>, Box<dyn std::error::Error + Send + Sync>> {
     let pair = NativePtySystem::default().openpty(PtySize {
-        rows: 24,
-        cols: 80,
+        rows,
+        cols,
         pixel_width: 0,
         pixel_height: 0,
     })?;
@@ -405,7 +407,6 @@ fn spawn_pty_command(
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
     let reader = pair.master.try_clone_reader()?;
-    drop(pair.master);
 
     spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
@@ -414,7 +415,7 @@ fn spawn_pty_command(
         let _ = child.wait();
         let _ = tx.send(OutputMsg::ProcessExited);
     });
-    Ok(())
+    Ok(pair.master)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -426,10 +427,8 @@ async fn main() -> Result<()> {
     let right_width = term_w as usize - left_width;
     let panel_height = term_h as usize - 1;
 
-    let life_tw = right_width;
-    let life_th = panel_height;
-    let mut life = Life::new(life_tw * 2, life_th * 4);
-    let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); life_tw * life_th].into();
+    let mut life = Life::new(right_width * 2, panel_height * 4);
+    let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); right_width * panel_height].into();
 
     let mut output_lines: VecDeque<OutputLine> = VecDeque::new();
     let max_lines = panel_height * 2;
@@ -439,12 +438,15 @@ async fn main() -> Result<()> {
     enable_raw_mode()?;
 
     let (tx, mut rx) = unbounded_channel();
-    if let Err(e) = spawn_pty_command(&args.command, tx) {
-        disable_raw_mode()?;
-        execute!(out, LeaveAlternateScreen, Show)?;
-        eprintln!("Failed to spawn command: {e}");
-        exit(1);
-    }
+    let pty_master = match spawn_pty_command(&args.command, left_width as u16, panel_height as u16, tx) {
+        Ok(master) => master,
+        Err(e) => {
+            disable_raw_mode()?;
+            execute!(out, LeaveAlternateScreen, Show)?;
+            eprintln!("Failed to spawn command: {e}");
+            exit(1);
+        }
+    };
 
     let mut life_interval = interval(Duration::from_millis(args.life_delay));
     let mut event_stream = EventStream::new();
@@ -467,8 +469,8 @@ async fn main() -> Result<()> {
                         &life,
                         &mut life_prev,
                         current_left_width as u16,
-                        life_tw.min(current_right_width),
-                        life_th.min(current_panel_height),
+                        current_right_width,
+                        current_panel_height,
                         force_life_redraw,
                     )?;
                     force_life_redraw = false;
@@ -497,6 +499,12 @@ async fn main() -> Result<()> {
                             current_left_width = w as usize * 3 / 4;
                             current_right_width = w as usize - current_left_width;
                             current_panel_height = h as usize - 1;
+                            let _ = pty_master.resize(PtySize {
+                                rows: current_panel_height as u16,
+                                cols: current_left_width as u16,
+                                pixel_width: 0,
+                                pixel_height: 0,
+                            });
                             life = Life::new(current_right_width * 2, current_panel_height * 4);
                             life.randomize();
                             life_prev = vec![(' ', 0); current_right_width * current_panel_height].into();
