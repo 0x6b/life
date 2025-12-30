@@ -15,6 +15,7 @@ use alacritty_terminal::{
     tty,
     vte::ansi::Rgb,
 };
+use bitflags::bitflags;
 use crossterm::{
     cursor::{Hide, MoveTo, SetCursorStyle, Show},
     event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -37,6 +38,57 @@ use crate::{
     term::{Listener, TermGuard},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Active,
+    Inactive,
+}
+
+impl Focus {
+    fn delay(self, delays: &FrameDelays) -> Duration {
+        match self {
+            Focus::Active => delays.active,
+            Focus::Inactive => delays.inactive,
+        }
+    }
+}
+
+pub struct FrameDelays {
+    active: Duration,
+    inactive: Duration,
+}
+
+impl FrameDelays {
+    fn new(base_ms: u64) -> Self {
+        Self {
+            active: Duration::from_millis(base_ms),
+            inactive: Duration::from_millis(base_ms.saturating_mul(5)),
+        }
+    }
+}
+
+bitflags! {
+    #[derive(Clone, Copy, PartialEq, Eq, Default)]
+    pub struct DirtyFlags: u8 {
+        const REDRAW = 0b001;
+        const FRAME  = 0b010;
+        const TERM   = 0b100;
+    }
+}
+
+pub struct LifeTicker(u8);
+
+impl LifeTicker {
+    fn new() -> Self {
+        Self(0)
+    }
+
+    fn tick(&mut self) -> bool {
+        self.0 = self.0.wrapping_add(1);
+        self.0.is_multiple_of(3)
+    }
+}
+
 pub struct App {
     cmd_name: String,
     layout: Layout,
@@ -53,12 +105,10 @@ pub struct App {
     term_prev: Box<[TermCell]>,
     palette_prev: Box<[Option<Rgb>]>,
 
-    life_step: u8,
-    frame_dirty: bool,
-    focused: bool,
-    redraw: bool,
-    focused_delay: Duration,
-    unfocused_delay: Duration,
+    life_ticker: LifeTicker,
+    dirty: DirtyFlags,
+    focus: Focus,
+    delays: FrameDelays,
 }
 
 impl App {
@@ -113,8 +163,7 @@ impl App {
             let _ = tx.send(Msg::Input(probe.buffered_input.into()));
         }
 
-        let focused_delay = Duration::from_millis(args.delay);
-        let unfocused_delay = Duration::from_millis(args.delay.saturating_mul(5));
+        let delays = FrameDelays::new(args.delay);
 
         Ok(Self {
             cmd_name,
@@ -129,19 +178,17 @@ impl App {
             life_prev,
             term_prev,
             palette_prev,
-            life_step: 0,
-            frame_dirty: true,
-            focused: true,
-            redraw: true,
-            focused_delay,
-            unfocused_delay,
+            life_ticker: LifeTicker::new(),
+            dirty: DirtyFlags::REDRAW | DirtyFlags::FRAME,
+            focus: Focus::Active,
+            delays,
         })
     }
 
     pub async fn run(mut self) -> Result<i32> {
         loop {
             select! {
-                _ = sleep(if self.focused { self.focused_delay } else { self.unfocused_delay }) => {
+                _ = sleep(self.focus.delay(&self.delays)) => {
                     if self.listener.exited.load(Ordering::Relaxed) {
                         break;
                     }
@@ -159,37 +206,38 @@ impl App {
     }
 
     fn on_tick(&mut self) -> Result<()> {
-        let term_dirty = self.listener.term_dirty.swap(false, Ordering::Relaxed);
-        let palette_dirty = {
-            let term = self.term.lock();
-            palette_changed(&term, &mut self.palette_prev)
-        };
+        if self.listener.term_dirty.swap(false, Ordering::Relaxed) {
+            self.dirty |= DirtyFlags::TERM;
+        }
+        if palette_changed(&self.term.lock(), &mut self.palette_prev) {
+            self.dirty |= DirtyFlags::REDRAW;
+        }
 
         let mut life_dirty = false;
-        self.life_step = self.life_step.wrapping_add(1);
-        if self.life_step.is_multiple_of(3) {
+        if self.life_ticker.tick() {
             life_dirty = true;
             if self.life.step() {
                 self.life.randomize();
-                self.redraw = true;
+                self.dirty |= DirtyFlags::REDRAW;
             }
         }
 
-        if palette_dirty {
-            self.redraw = true;
-        }
+        let needs_draw = self.dirty.contains(DirtyFlags::REDRAW)
+            || self.dirty.contains(DirtyFlags::TERM)
+            || life_dirty;
 
-        let draw_term = self.redraw || term_dirty;
-        let draw_life = self.redraw || life_dirty;
-
-        if draw_term || draw_life {
-            self.draw(draw_term, draw_life)?;
+        if needs_draw {
+            self.draw(life_dirty)?;
         }
 
         Ok(())
     }
 
-    fn draw(&mut self, draw_term: bool, draw_life: bool) -> Result<()> {
+    fn draw(&mut self, life_dirty: bool) -> Result<()> {
+        let force = self.dirty.contains(DirtyFlags::REDRAW);
+        let draw_term = force || self.dirty.contains(DirtyFlags::TERM);
+        let draw_life = force || life_dirty;
+
         queue!(self.out, Hide)?;
 
         if draw_term {
@@ -199,12 +247,12 @@ impl App {
                 &mut self.term_prev,
                 self.layout.term_w,
                 self.layout.term_h,
-                self.redraw,
+                force,
             )?;
         }
 
         if draw_life {
-            if self.frame_dirty {
+            if self.dirty.contains(DirtyFlags::FRAME) {
                 render_border_frame(
                     &mut self.out,
                     self.layout.life_x(),
@@ -218,7 +266,7 @@ impl App {
                     self.layout.life_w,
                     &self.cmd_name,
                 )?;
-                self.frame_dirty = false;
+                self.dirty.remove(DirtyFlags::FRAME);
             }
             render_border_footer(
                 &mut self.out,
@@ -234,7 +282,7 @@ impl App {
                 self.layout.life_x(),
                 self.layout.life_w,
                 self.layout.life_h,
-                self.redraw,
+                force,
             )?;
         }
 
@@ -246,7 +294,7 @@ impl App {
             Show
         )?;
 
-        self.redraw = false;
+        self.dirty.remove(DirtyFlags::REDRAW | DirtyFlags::TERM);
         self.out.flush()
     }
 
@@ -259,11 +307,11 @@ impl App {
                 self.on_resize(w, h)?;
             }
             Event::FocusGained => {
-                self.focused = true;
-                self.redraw = true;
+                self.focus = Focus::Active;
+                self.dirty |= DirtyFlags::REDRAW;
             }
             Event::FocusLost => {
-                self.focused = false;
+                self.focus = Focus::Inactive;
             }
             _ => {}
         }
@@ -277,7 +325,7 @@ impl App {
             }
             KeyCode::F(5) => {
                 self.life.randomize();
-                self.redraw = true;
+                self.dirty |= DirtyFlags::REDRAW;
             }
             _ => {
                 if let Some(bytes) = encode_key(&k) {
@@ -307,8 +355,7 @@ impl App {
         self.term_prev = vec![TermCell::default(); self.layout.term_w * self.layout.term_h].into();
 
         execute!(self.out, Clear(ClearType::All))?;
-        self.redraw = true;
-        self.frame_dirty = true;
+        self.dirty = DirtyFlags::REDRAW | DirtyFlags::FRAME;
         Ok(())
     }
 }
