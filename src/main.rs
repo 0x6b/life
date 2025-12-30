@@ -2,10 +2,10 @@ use std::{
     env::current_dir,
     io::{Result, Write, stdout},
     mem::swap,
-    process::exit,
+    process::{ExitCode, exit},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicI32, AtomicBool, Ordering},
     },
     thread::spawn,
 };
@@ -59,12 +59,20 @@ impl Drop for TermGuard {
 }
 
 #[derive(Clone)]
-struct Listener(Arc<AtomicBool>);
+struct Listener {
+    exited: Arc<AtomicBool>,
+    exit_code: Arc<AtomicI32>,
+}
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        if matches!(event, Event::Exit | Event::ChildExit(_)) {
-            self.0.store(true, Ordering::Relaxed);
+        match event {
+            Event::Exit => self.exited.store(true, Ordering::Relaxed),
+            Event::ChildExit(code) => {
+                self.exit_code.store(code, Ordering::Relaxed);
+                self.exited.store(true, Ordering::Relaxed);
+            }
+            _ => {}
         }
     }
 }
@@ -282,7 +290,14 @@ fn render_life<W: Write>(
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(code) => ExitCode::from(code as u8),
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+async fn run() -> Result<i32> {
     let args = Args::parse();
     let (tw, th) = size()?;
     let (mut lw, mut rw, mut ph) =
@@ -296,7 +311,8 @@ async fn main() -> Result<()> {
     let mut out = stdout();
 
     let exited = Arc::new(AtomicBool::new(false));
-    let listener = Listener(exited.clone());
+    let exit_code = Arc::new(AtomicI32::new(0));
+    let listener = Listener { exited: exited.clone(), exit_code: exit_code.clone() };
     let term = Arc::new(FairMutex::new(Term::new(
         Config::default(),
         &TermSize::new(lw, ph),
@@ -348,7 +364,7 @@ async fn main() -> Result<()> {
                 if let Some(Ok(ev)) = ev {
                     match ev {
                         CtEvent::Key(k) if k.kind == KeyEventKind::Press => match k.code {
-                            KeyCode::Char('q') | KeyCode::Esc => break,
+                            KeyCode::Char('q') | KeyCode::Esc => return Ok(0),
                             KeyCode::Char('r') => { life.randomize(); redraw = true; }
                             _ => {}
                         }
@@ -371,5 +387,5 @@ async fn main() -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(exit_code.load(Ordering::Relaxed))
 }
