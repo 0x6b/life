@@ -131,9 +131,6 @@ pub fn render_term<W: Write, T: EventListener>(
                     if cell.flags.contains(Flags::INVERSE) {
                         std::mem::swap(&mut fg, &mut bg);
                     }
-                    if is_cursor {
-                        std::mem::swap(&mut fg, &mut bg);
-                    }
                     let flags = (cell.flags.contains(Flags::BOLD) as u8)
                         | ((cell.flags.contains(Flags::DIM) as u8) << 1)
                         | ((cell.flags.contains(Flags::ITALIC) as u8) << 2)
