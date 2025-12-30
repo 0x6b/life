@@ -7,10 +7,7 @@ use crossterm::{
     terminal::{Clear, ClearType},
 };
 
-use super::{
-    App,
-    state::{DirtyFlags, Focus},
-};
+use super::{App, state::DirtyFlags};
 use crate::{input::encode_key, layout::Layout, life::Life, render::TermCell};
 
 impl App {
@@ -22,12 +19,12 @@ impl App {
                 Ok(false)
             }
             Event::FocusGained => {
-                self.focus = Focus::Active;
+                self.focus.set_active(self.base_delay_ms);
                 self.dirty |= DirtyFlags::REDRAW;
                 Ok(false)
             }
             Event::FocusLost => {
-                self.focus = Focus::Inactive;
+                self.focus.set_inactive(self.base_delay_ms);
                 Ok(false)
             }
             _ => Ok(false),

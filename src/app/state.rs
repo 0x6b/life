@@ -2,32 +2,24 @@ use std::time::Duration;
 
 use bitflags::bitflags;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Active,
-    Inactive,
-}
+#[derive(Debug, Clone, Copy)]
+pub struct Focus(Duration);
 
 impl Focus {
-    pub fn delay(self, delays: &FocusDelays) -> Duration {
-        match self {
-            Focus::Active => delays.active,
-            Focus::Inactive => delays.inactive,
-        }
+    pub fn active(base_ms: u64) -> Self {
+        Self(Duration::from_millis(base_ms))
     }
-}
 
-pub struct FocusDelays {
-    active: Duration,
-    inactive: Duration,
-}
+    pub fn delay(self) -> Duration {
+        self.0
+    }
 
-impl FocusDelays {
-    pub fn new(base_ms: u64) -> Self {
-        Self {
-            active: Duration::from_millis(base_ms),
-            inactive: Duration::from_millis(base_ms.saturating_mul(5)),
-        }
+    pub fn set_active(&mut self, base_ms: u64) {
+        self.0 = Duration::from_millis(base_ms);
+    }
+
+    pub fn set_inactive(&mut self, base_ms: u64) {
+        self.0 = Duration::from_millis(base_ms.saturating_mul(5));
     }
 }
 

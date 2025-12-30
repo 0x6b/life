@@ -18,7 +18,7 @@ use crossterm::{event::EventStream, terminal::size};
 
 use super::{
     App,
-    state::{DirtyFlags, Focus, FocusDelays, LifeStepper},
+    state::{DirtyFlags, Focus, LifeStepper},
 };
 use crate::{
     args::Args,
@@ -91,8 +91,8 @@ impl App {
             palette_prev,
             life_stepper: LifeStepper::new(),
             dirty: DirtyFlags::REDRAW | DirtyFlags::BORDER,
-            focus: Focus::Active,
-            delays: FocusDelays::new(args.delay),
+            focus: Focus::active(args.delay),
+            base_delay_ms: args.delay,
         })
     }
 

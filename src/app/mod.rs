@@ -13,7 +13,7 @@ use alacritty_terminal::{
 };
 use crossterm::event::EventStream;
 use futures::StreamExt;
-use state::{DirtyFlags, Focus, FocusDelays, LifeStepper};
+use state::{DirtyFlags, Focus, LifeStepper};
 use tokio::{select, time::sleep};
 
 use crate::{
@@ -42,14 +42,14 @@ pub struct App {
     life_stepper: LifeStepper,
     dirty: DirtyFlags,
     focus: Focus,
-    delays: FocusDelays,
+    base_delay_ms: u64,
 }
 
 impl App {
     pub async fn run(mut self) -> Result<i32> {
         loop {
             select! {
-                _ = sleep(self.focus.delay(&self.delays)) => {
+                _ = sleep(self.focus.delay()) => {
                     if self.listener.exited.load(Ordering::Relaxed) {
                         break;
                     }
