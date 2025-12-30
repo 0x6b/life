@@ -53,7 +53,7 @@ async fn run() -> Result<i32> {
 
     let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
-    let mut prev: Box<[(char, i8)]> = vec![(' ', 0); life_w * life_h].into();
+    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
 
     let _guard = TermGuard::new()?;
     let mut out = stdout();
