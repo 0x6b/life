@@ -77,11 +77,14 @@ impl EventListener for Listener {
     }
 }
 
+const DYING_START: i8 = -1;
+const DYING_END: i8 = -5;
+
 struct Life {
     w: usize,
     h: usize,
-    cells: Box<[u8]>,
-    buf: Box<[u8]>,
+    cells: Box<[i8]>,
+    buf: Box<[i8]>,
     stale: usize,
     generation: usize,
 }
@@ -102,22 +105,34 @@ impl Life {
     fn randomize(&mut self) {
         let mut r = rng();
         for c in &mut *self.cells {
-            *c = r.random_bool(0.3) as u8;
+            *c = r.random_bool(0.3) as i8;
         }
         self.stale = 0;
         self.generation = 0;
     }
 
-    fn braille(&self, tx: usize, ty: usize) -> (char, u8) {
-        let (mut bits, mut age) = (0u32, 0u8);
+    fn braille(&self, tx: usize, ty: usize) -> (char, i8) {
+        let (mut alive_bits, mut dying_bits) = (0u32, 0u32);
+        let (mut alive_state, mut dying_state) = (0i8, 0i8);
         for i in 0..8 {
             let idx = (ty * 4 + i % 4) * self.w + tx * 2 + i / 4;
-            if let Some(&a) = self.cells.get(idx).filter(|&&a| a > 0) {
-                bits += DOTS[i / 4][i % 4];
-                age = age.max(a);
+            if let Some(&s) = self.cells.get(idx).filter(|&&s| s != 0) {
+                let dot = DOTS[i / 4][i % 4];
+                if s > 0 {
+                    alive_bits += dot;
+                    alive_state = alive_state.max(s);
+                } else {
+                    dying_bits += dot;
+                    dying_state = dying_state.min(s);
+                }
             }
         }
-        (char::from_u32(0x2800 + bits).unwrap(), age)
+        let (bits, state) = if alive_bits > 0 {
+            (alive_bits, alive_state)
+        } else {
+            (dying_bits, dying_state)
+        };
+        (char::from_u32(0x2800 + bits).unwrap(), state)
     }
 
     fn step(&mut self) -> bool {
@@ -135,7 +150,15 @@ impl Life {
                     .count();
                 let alive = self.cells[i] > 0;
                 let live = n == 3 || (n == 2 && alive);
-                self.buf[i] = if live { self.cells[i].saturating_add(1) } else { 0 };
+                self.buf[i] = if live {
+                    self.cells[i].max(1).saturating_add(1).min(127)
+                } else if alive {
+                    DYING_START
+                } else if self.cells[i] < 0 && self.cells[i] > DYING_END {
+                    self.cells[i] - 1
+                } else {
+                    0
+                };
                 changed += (alive != live) as usize;
             }
         }
@@ -146,18 +169,29 @@ impl Life {
     }
 }
 
-fn life_color(age: u8) -> Color {
-    let v = match age {
-        1 => 255,
-        2 => 220,
-        3 => 190,
-        4 => 160,
-        5..=10 => 130,
-        11..=20 => 100,
-        21..=50 => 70,
-        _ => 50,
-    };
-    Color::Rgb { r: v, g: v, b: v }
+fn life_color(state: i8) -> Color {
+    if state > 0 {
+        let v = match state {
+            1 => 255,
+            2 => 220,
+            3 => 190,
+            4 => 160,
+            5..=10 => 130,
+            11..=20 => 100,
+            21..=50 => 70,
+            _ => 50,
+        };
+        Color::Rgb { r: v, g: v, b: v }
+    } else {
+        let v = match state {
+            -1 => 80,
+            -2 => 50,
+            -3 => 30,
+            -4 => 18,
+            _ => 10,
+        };
+        Color::Rgb { r: v, g: v / 2, b: v / 3 }
+    }
 }
 
 struct Args {
@@ -286,7 +320,7 @@ fn render_border<W: Write>(out: &mut W, x: u16, w: usize, h: usize, generation: 
 fn render_life<W: Write>(
     out: &mut W,
     life: &Life,
-    prev: &mut [(char, u8)],
+    prev: &mut [(char, i8)],
     x: u16,
     tw: usize,
     th: usize,
@@ -303,7 +337,7 @@ fn render_life<W: Write>(
             queue!(
                 out,
                 MoveTo(x + tx as u16 + 1, ty as u16 + 1),
-                SetForegroundColor(if cur.1 > 0 { life_color(cur.1) } else { Color::Reset })
+                SetForegroundColor(if cur.1 != 0 { life_color(cur.1) } else { Color::Reset })
             )?;
             write!(out, "{}", cur.0)?;
         }
@@ -315,7 +349,7 @@ fn render_status<W: Write>(out: &mut W, x: u16, y: u16, w: usize, cmd: &str) -> 
     queue!(out, SetForegroundColor(Color::Rgb { r: 100, g: 100, b: 100 }))?;
     queue!(out, MoveTo(x, y))?;
     let cmd_display: String = cmd.chars().take(w + 2).collect();
-    write!(out, "{:<w$}", cmd_display, w = w + 2)?;
+    write!(out, "{:>w$}", cmd_display, w = w + 2)?;
     queue!(out, ResetColor)?;
     Ok(())
 }
@@ -338,7 +372,7 @@ async fn run() -> Result<i32> {
 
     let mut life = Life::new(life_w * 2, life_h * 4);
     life.randomize();
-    let mut prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
+    let mut prev: Box<[(char, i8)]> = vec![(' ', 0); life_w * life_h].into();
 
     let _guard = TermGuard::new()?;
     let mut out = stdout();
