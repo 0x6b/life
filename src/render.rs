@@ -4,7 +4,7 @@ use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
     index::{Column, Line},
-    term::{Term, cell::Flags},
+    term::{Term, cell::Flags, color::Colors},
     vte::ansi::{Color as VteColor, NamedColor},
 };
 use crossterm::{
@@ -29,29 +29,55 @@ fn life_color(age: u8) -> Color {
     Color::Rgb { r: v, g: v, b: v }
 }
 
-fn vte_color(c: VteColor) -> Color {
+fn palette_color(colors: &Colors, named: NamedColor) -> Option<Color> {
+    colors[named]
+        .as_ref()
+        .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
+}
+
+fn vte_color(c: VteColor, colors: &Colors) -> Color {
     match c {
-        VteColor::Named(n) => match n {
-            NamedColor::Black => Color::Black,
-            NamedColor::Red => Color::DarkRed,
-            NamedColor::Green => Color::DarkGreen,
-            NamedColor::Yellow => Color::DarkYellow,
-            NamedColor::Blue => Color::DarkBlue,
-            NamedColor::Magenta => Color::DarkMagenta,
-            NamedColor::Cyan => Color::DarkCyan,
-            NamedColor::White => Color::Grey,
-            NamedColor::BrightBlack => Color::DarkGrey,
-            NamedColor::BrightRed => Color::Red,
-            NamedColor::BrightGreen => Color::Green,
-            NamedColor::BrightYellow => Color::Yellow,
-            NamedColor::BrightBlue => Color::Blue,
-            NamedColor::BrightMagenta => Color::Magenta,
-            NamedColor::BrightCyan => Color::Cyan,
-            NamedColor::BrightWhite => Color::White,
-            _ => Color::Reset,
-        },
+        VteColor::Named(n) => {
+            if let Some(color) = palette_color(colors, n) {
+                return color;
+            }
+            match n {
+                NamedColor::Black => Color::Black,
+                NamedColor::Red => Color::DarkRed,
+                NamedColor::Green => Color::DarkGreen,
+                NamedColor::Yellow => Color::DarkYellow,
+                NamedColor::Blue => Color::DarkBlue,
+                NamedColor::Magenta => Color::DarkMagenta,
+                NamedColor::Cyan => Color::DarkCyan,
+                NamedColor::White => Color::Grey,
+                NamedColor::BrightBlack => Color::DarkGrey,
+                NamedColor::BrightRed => Color::Red,
+                NamedColor::BrightGreen => Color::Green,
+                NamedColor::BrightYellow => Color::Yellow,
+                NamedColor::BrightBlue => Color::Blue,
+                NamedColor::BrightMagenta => Color::Magenta,
+                NamedColor::BrightCyan => Color::Cyan,
+                NamedColor::BrightWhite => Color::White,
+                NamedColor::DimBlack => Color::Black,
+                NamedColor::DimRed => Color::DarkRed,
+                NamedColor::DimGreen => Color::DarkGreen,
+                NamedColor::DimYellow => Color::DarkYellow,
+                NamedColor::DimBlue => Color::DarkBlue,
+                NamedColor::DimMagenta => Color::DarkMagenta,
+                NamedColor::DimCyan => Color::DarkCyan,
+                NamedColor::DimWhite => Color::DarkGrey,
+                NamedColor::Foreground
+                | NamedColor::Background
+                | NamedColor::Cursor
+                | NamedColor::BrightForeground
+                | NamedColor::DimForeground => Color::Reset,
+            }
+        }
         VteColor::Spec(rgb) => Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b },
-        VteColor::Indexed(i) => Color::AnsiValue(i),
+        VteColor::Indexed(i) => colors[i as usize]
+            .as_ref()
+            .map(|rgb| Color::Rgb { r: rgb.r, g: rgb.g, b: rgb.b })
+            .unwrap_or(Color::AnsiValue(i)),
     }
 }
 
@@ -86,6 +112,7 @@ pub fn render_term<W: Write, T: EventListener>(
 ) -> Result<()> {
     let grid = term.grid();
     let cursor = term.grid().cursor.point;
+    let colors = term.colors();
     for row in 0..h {
         let line_idx = Line(row as i32);
         let line =
@@ -99,11 +126,14 @@ pub fn render_term<W: Write, T: EventListener>(
                     if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                         continue;
                     }
-                    let (fg, bg) = if is_cursor {
-                        (vte_color(cell.bg), vte_color(cell.fg))
-                    } else {
-                        (vte_color(cell.fg), vte_color(cell.bg))
-                    };
+                    let mut fg = vte_color(cell.fg, colors);
+                    let mut bg = vte_color(cell.bg, colors);
+                    if cell.flags.contains(Flags::INVERSE) {
+                        std::mem::swap(&mut fg, &mut bg);
+                    }
+                    if is_cursor {
+                        std::mem::swap(&mut fg, &mut bg);
+                    }
                     let flags = (cell.flags.contains(Flags::BOLD) as u8)
                         | ((cell.flags.contains(Flags::DIM) as u8) << 1)
                         | ((cell.flags.contains(Flags::ITALIC) as u8) << 2)

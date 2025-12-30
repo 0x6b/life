@@ -5,29 +5,33 @@ mod term;
 
 use std::{
     env::current_dir,
-    io::{Result, Write, stdout},
+    env,
+    io::{self, Read, Result, Write, stdout},
     process::ExitCode,
     sync::atomic::Ordering,
     thread::spawn,
+    time::Instant,
 };
 
 use alacritty_terminal::{
-    event::WindowSize,
+    event::{EventListener, WindowSize},
     event_loop::{EventLoop, Msg},
     sync::FairMutex,
-    term::{Config, Term, test::TermSize},
+    term::{Config, Term, color::COUNT, test::TermSize},
     tty,
     tty::new,
+    vte::ansi::Rgb,
 };
 use args::Args;
 use crossterm::{
     cursor::{Hide, MoveTo, SetCursorStyle, Show},
     event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
     execute, queue,
-    terminal::{Clear, ClearType, size},
+    terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode, size},
 };
 use futures::StreamExt;
 use life::Life;
+use polling::{Event, Events, Poller};
 use render::{
     TermCell, render_border_footer, render_border_frame, render_life, render_status, render_term,
 };
@@ -36,6 +40,220 @@ use tokio::{
     select,
     time::{Duration, sleep},
 };
+
+fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
+    let colors = term.colors();
+    let mut changed = false;
+    for i in 0..COUNT {
+        let cur = colors[i];
+        if prev[i] != cur {
+            prev[i] = cur;
+            changed = true;
+        }
+    }
+    changed
+}
+
+struct ProbeResult {
+    fg: Option<Rgb>,
+    bg: Option<Rgb>,
+    cursor: Option<Rgb>,
+    buffered_input: Vec<u8>,
+}
+
+fn parse_rgb_component(value: &str) -> Option<u8> {
+    let len = value.len();
+    if len == 0 || len > 4 {
+        return None;
+    }
+    let max = match len {
+        1 => 0xF,
+        2 => 0xFF,
+        3 => 0xFFF,
+        4 => 0xFFFF,
+        _ => return None,
+    };
+    let raw = u32::from_str_radix(value, 16).ok()?;
+    let scaled = (raw * 255 + (max / 2)) / max;
+    Some(scaled as u8)
+}
+
+fn parse_osc_rgb(content: &str) -> Option<Rgb> {
+    let value = content.strip_prefix("rgb:")?;
+    let mut parts = value.split('/');
+    let r = parse_rgb_component(parts.next()?)?;
+    let g = parse_rgb_component(parts.next()?)?;
+    let b = parse_rgb_component(parts.next()?)?;
+    Some(Rgb { r, g, b })
+}
+
+fn parse_osc_color(content: &[u8]) -> Option<(u8, Rgb)> {
+    let text = std::str::from_utf8(content).ok()?;
+    let (code, rest) = text.split_once(';')?;
+    let code: u8 = code.parse().ok()?;
+    if !matches!(code, 10 | 11 | 12) {
+        return None;
+    }
+    parse_osc_rgb(rest).map(|rgb| (code, rgb))
+}
+
+fn extract_osc_colors(buf: &mut Vec<u8>, probe: &mut ProbeResult) {
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i + 1 < buf.len() {
+        if buf[i] == 0x1b && buf[i + 1] == b']' {
+            let mut j = i + 2;
+            let mut end = None;
+            let mut content_end = None;
+            while j < buf.len() {
+                if buf[j] == 0x07 {
+                    end = Some(j + 1);
+                    content_end = Some(j);
+                    break;
+                }
+                if buf[j] == 0x1b && j + 1 < buf.len() && buf[j + 1] == b'\\' {
+                    end = Some(j + 2);
+                    content_end = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            let (end, content_end) = match (end, content_end) {
+                (Some(end), Some(content_end)) => (end, content_end),
+                _ => break,
+            };
+            let content = &buf[i + 2..content_end];
+            if let Some((code, rgb)) = parse_osc_color(content) {
+                match code {
+                    10 => {
+                        probe.fg.get_or_insert(rgb);
+                    }
+                    11 => {
+                        probe.bg.get_or_insert(rgb);
+                    }
+                    12 => {
+                        probe.cursor.get_or_insert(rgb);
+                    }
+                    _ => {}
+                }
+            }
+            ranges.push(i..end);
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    if ranges.is_empty() {
+        return;
+    }
+    let mut next = 0;
+    let mut remaining = Vec::with_capacity(buf.len());
+    for range in ranges {
+        if next < range.start {
+            remaining.extend_from_slice(&buf[next..range.start]);
+        }
+        next = range.end;
+    }
+    if next < buf.len() {
+        remaining.extend_from_slice(&buf[next..]);
+    }
+    *buf = remaining;
+}
+
+fn strip_incomplete_osc(buf: &mut Vec<u8>) {
+    let mut i = 0;
+    while i + 1 < buf.len() {
+        if buf[i] == 0x1b && buf[i + 1] == b']' {
+            let mut j = i + 2;
+            let mut complete = false;
+            while j < buf.len() {
+                if buf[j] == 0x07
+                    || (buf[j] == 0x1b && j + 1 < buf.len() && buf[j + 1] == b'\\')
+                {
+                    complete = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !complete {
+                buf.truncate(i);
+                return;
+            }
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn probe_terminal_colors() -> ProbeResult {
+    let mut probe = ProbeResult {
+        fg: None,
+        bg: None,
+        cursor: None,
+        buffered_input: Vec::new(),
+    };
+    if enable_raw_mode().is_err() {
+        return probe;
+    }
+    struct RawModeGuard;
+    impl Drop for RawModeGuard {
+        fn drop(&mut self) {
+            let _ = disable_raw_mode();
+        }
+    }
+    let _guard = RawModeGuard;
+    let mut out = stdout();
+    let _ = out.write_all(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07");
+    let _ = out.flush();
+
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let poller = match Poller::new() {
+        Ok(poller) => poller,
+        Err(_) => return probe,
+    };
+    let key = 1;
+    let _ = unsafe { poller.add(&stdin, Event::readable(key)) };
+    let mut events = Events::new();
+    let start = Instant::now();
+    let timeout = tokio::time::Duration::from_millis(200);
+    let mut buf = Vec::new();
+
+    while start.elapsed() < timeout
+        && !(probe.fg.is_some() && probe.bg.is_some() && probe.cursor.is_some())
+    {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        let wait = remaining.min(tokio::time::Duration::from_millis(50));
+        let _ = poller.wait(&mut events, Some(wait));
+        let mut readable = false;
+        for event in events.iter() {
+            if event.key == key && event.readable {
+                readable = true;
+                break;
+            }
+        }
+        events.clear();
+        if !readable {
+            continue;
+        }
+        let mut scratch = [0u8; 512];
+        match input.read(&mut scratch) {
+            Ok(0) => {}
+            Ok(n) => {
+                buf.extend_from_slice(&scratch[..n]);
+                extract_osc_colors(&mut buf, &mut probe);
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => {}
+        }
+        let _ = poller.modify(&stdin, Event::readable(key));
+    }
+    let _ = poller.delete(&stdin);
+    strip_incomplete_osc(&mut buf);
+    probe.buffered_input = buf;
+    probe
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -48,6 +266,38 @@ async fn main() -> ExitCode {
 async fn run() -> Result<i32> {
     let args = Args::parse();
     let cmd_name = args.cmd.join(" ");
+    let probe = probe_terminal_colors();
+    let mut extra_env = std::collections::HashMap::from([("TERM".into(), "xterm-256color".into())]);
+    if env::var_os("LIFE_FG").is_none() {
+        if let Some(rgb) = probe.fg {
+            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
+            unsafe {
+                env::set_var("LIFE_FG", &value);
+            }
+        }
+    }
+    if env::var_os("LIFE_BG").is_none() {
+        if let Some(rgb) = probe.bg {
+            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
+            unsafe {
+                env::set_var("LIFE_BG", &value);
+            }
+        }
+    }
+    if env::var_os("LIFE_CURSOR").is_none() {
+        if let Some(rgb) = probe.cursor {
+            let value = format!("{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b);
+            unsafe {
+                env::set_var("LIFE_CURSOR", &value);
+            }
+        }
+    }
+    for key in ["LIFE_FG", "LIFE_BG", "LIFE_CURSOR"] {
+        if let Ok(value) = env::var(key) {
+            extra_env.insert(key.to_string(), value);
+        }
+    }
+    let initial_input = probe.buffered_input;
     let (tw, th) = size()?;
     let (mut lw, mut rw, mut ph) =
         (tw as usize * 3 / 4, tw as usize - tw as usize * 3 / 4, th as usize);
@@ -58,6 +308,7 @@ async fn run() -> Result<i32> {
     life.randomize();
     let mut life_prev: Box<[(char, u8)]> = vec![(' ', 0); life_w * life_h].into();
     let mut term_prev: Box<[TermCell]> = vec![TermCell::default(); lw * ph].into();
+    let mut palette_prev: Box<[Option<Rgb>]> = vec![None; COUNT].into();
 
     let _guard = TermGuard::new()?;
     let mut out = stdout();
@@ -84,7 +335,7 @@ async fn run() -> Result<i32> {
         shell: Some(shell),
         working_directory: current_dir().ok(),
         drain_on_exit: false,
-        env: [("TERM".into(), "xterm-256color".into())].into(),
+        env: extra_env,
     };
     let pty = new(&cfg, win, 0).map_err(|e| std::io::Error::other(e.to_string()))?;
     let el = EventLoop::new(term.clone(), listener.clone(), pty, false, false)
@@ -92,6 +343,9 @@ async fn run() -> Result<i32> {
     let tx = el.channel();
     listener.set_channel(tx.clone());
     spawn(move || el.spawn().join());
+    if !initial_input.is_empty() {
+        let _ = tx.send(Msg::Input(initial_input.into()));
+    }
 
     let focused_delay = Duration::from_millis(args.delay);
     let unfocused_delay = Duration::from_millis(args.delay.saturating_mul(5));
@@ -106,6 +360,10 @@ async fn run() -> Result<i32> {
             _ = sleep(if focused { focused_delay } else { unfocused_delay }) => {
                 if listener.exited.load(Ordering::Relaxed) { break; }
                 let term_dirty = listener.term_dirty.swap(false, Ordering::Relaxed);
+                let palette_dirty = {
+                    let term = term.lock();
+                    palette_changed(&term, &mut palette_prev)
+                };
                 let mut life_dirty = false;
                 life_step = life_step.wrapping_add(1);
                 if life_step.is_multiple_of(3) {
@@ -114,6 +372,9 @@ async fn run() -> Result<i32> {
                         life.randomize();
                         redraw = true;
                     }
+                }
+                if palette_dirty {
+                    redraw = true;
                 }
                 let draw_term = redraw || term_dirty;
                 let draw_life = redraw || life_dirty;
@@ -154,6 +415,17 @@ async fn run() -> Result<i32> {
                 if let Some(Ok(ev)) = ev {
                     match ev {
                         CtEvent::Key(k) if k.kind == KeyEventKind::Press => {
+                            let alt = k.modifiers.contains(KeyModifiers::ALT);
+                            let with_alt = |mut bytes: Vec<u8>| {
+                                if alt {
+                                    let mut out = Vec::with_capacity(bytes.len() + 1);
+                                    out.push(0x1b);
+                                    out.append(&mut bytes);
+                                    out
+                                } else {
+                                    bytes
+                                }
+                            };
                             let input: Option<Vec<u8>> = match k.code {
                                 KeyCode::Char('q') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(0),
                                 KeyCode::F(5) => { life.randomize(); redraw = true; None }
@@ -161,14 +433,17 @@ async fn run() -> Result<i32> {
                                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                                         let ctrl = (c as u8).wrapping_sub(b'a').wrapping_add(1);
                                         Some(vec![ctrl])
+                                    } else if c == '\n' || c == '\r' {
+                                        Some(with_alt(vec![b'\r']))
                                     } else {
                                         let mut buf = [0u8; 4];
-                                        Some(c.encode_utf8(&mut buf).as_bytes().to_vec())
+                                        Some(with_alt(c.encode_utf8(&mut buf).as_bytes().to_vec()))
                                     }
                                 }
-                                KeyCode::Enter => Some(vec![b'\r']),
-                                KeyCode::Backspace => Some(vec![0x7f]),
-                                KeyCode::Tab => Some(vec![b'\t']),
+                                KeyCode::Enter => Some(with_alt(vec![b'\r'])),
+                                KeyCode::Backspace => Some(with_alt(vec![0x7f])),
+                                KeyCode::Tab => Some(with_alt(vec![b'\t'])),
+                                KeyCode::BackTab => Some(with_alt(b"\x1b[Z".to_vec())),
                                 KeyCode::Esc => Some(vec![0x1b]),
                                 KeyCode::Up => Some(b"\x1b[A".to_vec()),
                                 KeyCode::Down => Some(b"\x1b[B".to_vec()),
