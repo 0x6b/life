@@ -21,8 +21,13 @@ impl App {
         if plan.term {
             mode.apply(TermRenderer { app: self })?;
         }
+
+        if plan.border {
+            self.draw_border()?;
+        }
+
         if plan.life {
-            mode.apply(LifeRenderer { app: self, draw_border: plan.border })?;
+            mode.apply(LifeRenderer { app: self })?;
         }
 
         let cursor = self.term.lock().grid().cursor.point;
@@ -35,6 +40,24 @@ impl App {
 
         self.dirty.clear_frame();
         self.out.flush()
+    }
+
+    fn draw_border(&mut self) -> Result<()> {
+        render_border_frame(
+            &mut self.out,
+            self.layout.life_x(),
+            self.layout.life_w,
+            self.layout.box_h,
+        )?;
+        render_status(
+            &mut self.out,
+            self.layout.life_x(),
+            self.layout.box_h as u16,
+            self.layout.life_w,
+            &self.cmd_name,
+        )?;
+        self.dirty.remove(super::state::DirtyFlags::BORDER);
+        Ok(())
     }
 
     pub fn check_palette(&mut self) {
@@ -63,28 +86,10 @@ impl Renderer<Result<()>> for TermRenderer<'_> {
 
 struct LifeRenderer<'a> {
     app: &'a mut App,
-    draw_border: bool,
 }
 
 impl Renderer<Result<()>> for LifeRenderer<'_> {
     fn render<S: RenderStrategy>(self, mode: RenderMode<S>) -> Result<()> {
-        if self.draw_border {
-            render_border_frame(
-                &mut self.app.out,
-                self.app.layout.life_x(),
-                self.app.layout.life_w,
-                self.app.layout.box_h,
-            )?;
-            render_status(
-                &mut self.app.out,
-                self.app.layout.life_x(),
-                self.app.layout.box_h as u16,
-                self.app.layout.life_w,
-                &self.app.cmd_name,
-            )?;
-            self.app.dirty.remove(super::state::DirtyFlags::BORDER);
-        }
-
         render_border_footer(
             &mut self.app.out,
             self.app.layout.life_x(),
