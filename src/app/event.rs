@@ -54,7 +54,8 @@ impl App {
     }
 
     fn on_resize(&mut self, w: u16, h: u16) -> Result<()> {
-        self.layout = Layout::from_size(w, h);
+        self.layout = Layout::from_size(w, h)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         let win = WindowSize {
             num_cols: self.layout.term.w as u16,

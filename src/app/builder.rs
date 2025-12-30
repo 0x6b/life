@@ -34,7 +34,8 @@ impl App {
         let cmd_name = args.cmd.join(" ");
         let probe = ColorProbe::run();
         let (tw, th) = size()?;
-        let layout = Layout::from_size(tw, th);
+        let layout = Layout::from_size(tw, th)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         let life = Life::new_randomized(layout.life_cells.w, layout.life_cells.h);
         let life_prev = vec![BrailleCell::default(); layout.life.area()].into();

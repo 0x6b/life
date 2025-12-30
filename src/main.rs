@@ -23,7 +23,10 @@ async fn main() -> ExitCode {
     };
     match run(args).await {
         Ok(code) => ExitCode::from(code as u8),
-        Err(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

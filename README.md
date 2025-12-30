@@ -1,13 +1,13 @@
 # Life
 
-A terminal wrapper that displays Conway's Game of Life in a sidebar while you work.
+A terminal wrapper that displays Conway's Game of Life in a sidebar.
 
 The simulation runs in the right quarter of your terminal, rendered using Unicode Braille characters for 8x resolution (each character cell displays a 2×4 grid of cells). Living cells fade from white to gray as they age. When the simulation becomes stagnant, it automatically reseeds.
 
 ## Usage
 
-```
-life <command> [args...]
+```console
+$ life <command> [args...]
 ```
 
 ### Examples
