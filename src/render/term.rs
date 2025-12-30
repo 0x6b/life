@@ -18,7 +18,7 @@ use crossterm::{
 
 use super::{
     RenderMode, RenderStrategy,
-    cell::{CellStyle, TermCell},
+    cell::{CellFlags, CellStyle, TermCell},
 };
 use crate::{color::vte_to_crossterm, layout::Size};
 
@@ -37,15 +37,27 @@ pub fn render_term<W: Write, T: EventListener, S: RenderStrategy>(
         let line = if line.0 < grid.screen_lines() as i32 { Some(&grid[line]) } else { None };
 
         for col in 0..size.w {
-            let Some(cur) = build_cell(line, col, grid.columns(), colors) else {
-                continue;
-            };
+            let cur = build_cell(line, col, grid.columns(), colors);
             let idx = row * size.w + col;
-            if !mode.should_render(&prev[idx], &cur) {
+            let prev_cell = &mut prev[idx];
+
+            let is_spacer = cur.style.flags.contains(CellFlags::WIDE_CHAR_SPACER);
+            let was_spacer = prev_cell.style.flags.contains(CellFlags::WIDE_CHAR_SPACER);
+
+            if is_spacer {
+                // Current cell is a spacer: update prev but don't render
+                // (the wide char to the left handles this cell)
+                *prev_cell = cur;
                 continue;
             }
 
-            prev[idx] = cur;
+            // Force redraw if this was an orphaned spacer (wide char disappeared)
+            let orphaned = was_spacer;
+            if !orphaned && !mode.should_render(prev_cell, &cur) {
+                continue;
+            }
+
+            *prev_cell = cur;
             render_cell(out, cur, col as u16, row as u16)?;
         }
     }
@@ -57,15 +69,21 @@ fn build_cell(
     col: usize,
     max_cols: usize,
     colors: &Colors,
-) -> Option<TermCell> {
-    let Some(line) = line else { return Some(TermCell::default()) };
+) -> TermCell {
+    let Some(line) = line else { return TermCell::default() };
     if col >= max_cols {
-        return Some(TermCell::default());
+        return TermCell::default();
     };
 
     let cell = &line[Column(col)];
     if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-        return None;
+        return TermCell {
+            ch: ' ',
+            style: CellStyle {
+                flags: CellFlags::WIDE_CHAR_SPACER,
+                ..CellStyle::default()
+            },
+        };
     }
 
     let (fg, bg) = {
@@ -74,10 +92,10 @@ fn build_cell(
         if cell.flags.contains(Flags::INVERSE) { (bg, fg) } else { (fg, bg) }
     };
 
-    Some(TermCell {
+    TermCell {
         ch: if cell.c == '\0' { ' ' } else { cell.c },
         style: CellStyle { fg, bg, flags: cell.flags.into() },
-    })
+    }
 }
 
 fn render_cell<W: Write>(out: &mut W, cell: TermCell, x: u16, y: u16) -> Result<()> {

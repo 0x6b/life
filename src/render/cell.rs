@@ -5,10 +5,11 @@ use crossterm::style::{Attribute, Color};
 bitflags! {
     #[derive(Clone, Copy, PartialEq, Eq, Default)]
     pub struct CellFlags: u8 {
-        const BOLD      = 0b0001;
-        const DIM       = 0b0010;
-        const ITALIC    = 0b0100;
-        const UNDERLINE = 0b1000;
+        const BOLD            = 0b0_0001;
+        const DIM             = 0b0_0010;
+        const ITALIC          = 0b0_0100;
+        const UNDERLINE       = 0b0_1000;
+        const WIDE_CHAR_SPACER = 0b1_0000;
     }
 }
 
