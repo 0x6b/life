@@ -1,4 +1,19 @@
-use std::process::exit;
+use std::{fmt, fmt::Formatter};
+
+#[derive(Debug)]
+pub enum ArgsError {
+    MissingCommand,
+}
+
+impl fmt::Display for ArgsError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingCommand => write!(f, "Usage: life [-d <ms>] -- <command> [args...]"),
+        }
+    }
+}
+
+impl std::error::Error for ArgsError {}
 
 pub struct Args {
     pub cmd: Vec<String>,
@@ -6,7 +21,7 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse() -> Self {
+    pub fn parse() -> Result<Self, ArgsError> {
         use lexopt::prelude::*;
         let (mut delay, mut cmd) = (16, Vec::new());
         let mut p = lexopt::Parser::from_env();
@@ -16,8 +31,7 @@ impl Args {
                     delay = p.value().ok().and_then(|v| v.parse().ok()).unwrap_or(100)
                 }
                 Short('h') | Long("help") => {
-                    eprintln!("Usage: life [-d <ms>] -- <command> [args...]");
-                    exit(0);
+                    return Err(ArgsError::MissingCommand);
                 }
                 Value(v) => {
                     if let Ok(s) = v.into_string() {
@@ -28,9 +42,8 @@ impl Args {
             }
         }
         if cmd.is_empty() {
-            eprintln!("Usage: life [-d <ms>] -- <command> [args...]");
-            exit(1);
+            return Err(ArgsError::MissingCommand);
         }
-        Self { cmd, delay }
+        Ok(Self { cmd, delay })
     }
 }

@@ -14,7 +14,13 @@ use args::Args;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args = Args::parse();
+    let args = match Args::parse() {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     match run(args).await {
         Ok(code) => ExitCode::from(code as u8),
         Err(_) => ExitCode::FAILURE,
