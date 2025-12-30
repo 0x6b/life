@@ -100,17 +100,32 @@ async fn run() -> Result<i32> {
         select! {
             _ = tick.tick() => {
                 if listener.exited.load(Ordering::Relaxed) { break; }
+                let term_dirty = listener.term_dirty.swap(false, Ordering::Relaxed);
+                let mut life_dirty = false;
                 life_step = life_step.wrapping_add(1);
-                if life_step.is_multiple_of(3)
-                    && life.step() { life.randomize(); redraw = true; }
-                queue!(out, Hide)?;
-                render_term(&mut out, &term.lock(), &mut term_prev, lw, ph, redraw)?;
-                render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
-                render_life(&mut out, &life, &mut life_prev, lw as u16 + 1, life_w, life_h, redraw)?;
-                render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
-                queue!(out, Show)?;
-                redraw = false;
-                out.flush()?;
+                if life_step.is_multiple_of(3) {
+                    life_dirty = true;
+                    if life.step() {
+                        life.randomize();
+                        redraw = true;
+                    }
+                }
+                let draw_term = redraw || term_dirty;
+                let draw_life = redraw || life_dirty;
+                if draw_term || draw_life {
+                    queue!(out, Hide)?;
+                    if draw_term {
+                        render_term(&mut out, &term.lock(), &mut term_prev, lw, ph, redraw)?;
+                    }
+                    if draw_life {
+                        render_border(&mut out, lw as u16 + 1, life_w, box_h, life.generation)?;
+                        render_life(&mut out, &life, &mut life_prev, lw as u16 + 1, life_w, life_h, redraw)?;
+                        render_status(&mut out, lw as u16 + 1, box_h as u16, life_w, &cmd_name)?;
+                    }
+                    queue!(out, Show)?;
+                    redraw = false;
+                    out.flush()?;
+                }
             }
             ev = events.next() => {
                 if let Some(Ok(ev)) = ev {

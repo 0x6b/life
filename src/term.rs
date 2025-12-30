@@ -40,6 +40,7 @@ impl Drop for TermGuard {
 pub struct Listener {
     pub exited: Arc<AtomicBool>,
     pub exit_code: Arc<AtomicI32>,
+    pub term_dirty: Arc<AtomicBool>,
     pub pty_tx: Arc<Mutex<Option<EventLoopSender>>>,
 }
 
@@ -48,6 +49,7 @@ impl Listener {
         Self {
             exited: Arc::new(AtomicBool::new(false)),
             exit_code: Arc::new(AtomicI32::new(0)),
+            term_dirty: Arc::new(AtomicBool::new(false)),
             pty_tx: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -60,6 +62,9 @@ impl Listener {
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
+            Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {
+                self.term_dirty.store(true, Ordering::Relaxed);
+            }
             Event::Exit => self.exited.store(true, Ordering::Relaxed),
             Event::ChildExit(code) => {
                 self.exit_code.store(code, Ordering::Relaxed);
