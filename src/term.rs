@@ -50,10 +50,6 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn new() -> Self {
-        Self::with_colors(ColorDefaults::default())
-    }
-
     pub fn with_colors(color_defaults: ColorDefaults) -> Self {
         Self {
             exited: Arc::new(AtomicBool::new(false)),
