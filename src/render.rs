@@ -4,8 +4,8 @@ use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
     index::{Column, Line},
-    term::{Term, cell::Flags, color::Colors},
-    vte::ansi::{Color as VteColor, NamedColor},
+    term::{Term, cell::Flags, color::{COUNT, Colors}},
+    vte::ansi::{Color as VteColor, NamedColor, Rgb},
 };
 use crossterm::{
     cursor::MoveTo,
@@ -14,6 +14,19 @@ use crossterm::{
 };
 
 use crate::life::Life;
+
+pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
+    let colors = term.colors();
+    let mut changed = false;
+    for i in 0..COUNT {
+        let cur = colors[i];
+        if prev[i] != cur {
+            prev[i] = cur;
+            changed = true;
+        }
+    }
+    changed
+}
 
 fn life_color(age: u8) -> Color {
     let v = match age {

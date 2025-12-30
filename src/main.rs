@@ -16,7 +16,7 @@ use std::{
 };
 
 use alacritty_terminal::{
-    event::{EventListener, WindowSize},
+    event::WindowSize,
     event_loop::{EventLoop, Msg},
     sync::FairMutex,
     term::{Config, Term, color::COUNT, test::TermSize},
@@ -35,26 +35,14 @@ use crossterm::{
 use futures::StreamExt;
 use life::Life;
 use render::{
-    TermCell, render_border_footer, render_border_frame, render_life, render_status, render_term,
+    TermCell, palette_changed, render_border_footer, render_border_frame, render_life,
+    render_status, render_term,
 };
 use term::{Listener, TermGuard};
 use tokio::{
     select,
     time::sleep,
 };
-
-fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
-    let colors = term.colors();
-    let mut changed = false;
-    for i in 0..COUNT {
-        let cur = colors[i];
-        if prev[i] != cur {
-            prev[i] = cur;
-            changed = true;
-        }
-    }
-    changed
-}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
