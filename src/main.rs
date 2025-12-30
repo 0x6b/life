@@ -19,7 +19,7 @@ use alacritty_terminal::{
     tty,
 };
 use crossterm::{
-    event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind},
+    event::{Event as CtEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{Clear, ClearType, size},
 };
@@ -86,6 +86,7 @@ async fn run() -> Result<i32> {
     let el = EventLoop::new(term.clone(), listener.clone(), pty, false, false)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     let tx = el.channel();
+    listener.set_channel(tx.clone());
     spawn(move || el.spawn().join());
 
     let (mut life_tick, mut term_tick) =
@@ -111,10 +112,35 @@ async fn run() -> Result<i32> {
             ev = events.next() => {
                 if let Some(Ok(ev)) = ev {
                     match ev {
-                        CtEvent::Key(k) if k.kind == KeyEventKind::Press => match k.code {
-                            KeyCode::Char('q') | KeyCode::Esc => return Ok(0),
-                            KeyCode::Char('r') => { life.randomize(); redraw = true; }
-                            _ => {}
+                        CtEvent::Key(k) if k.kind == KeyEventKind::Press => {
+                            let input: Option<Vec<u8>> = match k.code {
+                                KeyCode::Char('q') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(0),
+                                KeyCode::F(5) => { life.randomize(); redraw = true; None }
+                                KeyCode::Char(c) => {
+                                    if k.modifiers.contains(KeyModifiers::CONTROL) {
+                                        let ctrl = (c as u8).wrapping_sub(b'a').wrapping_add(1);
+                                        Some(vec![ctrl])
+                                    } else {
+                                        let mut buf = [0u8; 4];
+                                        Some(c.encode_utf8(&mut buf).as_bytes().to_vec())
+                                    }
+                                }
+                                KeyCode::Enter => Some(vec![b'\r']),
+                                KeyCode::Backspace => Some(vec![0x7f]),
+                                KeyCode::Tab => Some(vec![b'\t']),
+                                KeyCode::Esc => Some(vec![0x1b]),
+                                KeyCode::Up => Some(b"\x1b[A".to_vec()),
+                                KeyCode::Down => Some(b"\x1b[B".to_vec()),
+                                KeyCode::Right => Some(b"\x1b[C".to_vec()),
+                                KeyCode::Left => Some(b"\x1b[D".to_vec()),
+                                KeyCode::Home => Some(b"\x1b[H".to_vec()),
+                                KeyCode::End => Some(b"\x1b[F".to_vec()),
+                                KeyCode::Delete => Some(b"\x1b[3~".to_vec()),
+                                _ => None,
+                            };
+                            if let Some(bytes) = input {
+                                let _ = tx.send(Msg::Input(bytes.into()));
+                            }
                         }
                         CtEvent::Resize(w, h) => {
                             lw = w as usize * 3 / 4;

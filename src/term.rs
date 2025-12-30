@@ -6,7 +6,10 @@ use std::{
     },
 };
 
-use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::{
+    event::{Event, EventListener},
+    event_loop::{EventLoopSender, Msg},
+};
 use crossterm::{
     cursor::{Hide, Show},
     execute,
@@ -37,6 +40,7 @@ impl Drop for TermGuard {
 pub struct Listener {
     pub exited: Arc<AtomicBool>,
     pub exit_code: Arc<AtomicI32>,
+    pub pty_tx: Arc<std::sync::Mutex<Option<EventLoopSender>>>,
 }
 
 impl Listener {
@@ -44,7 +48,12 @@ impl Listener {
         Self {
             exited: Arc::new(AtomicBool::new(false)),
             exit_code: Arc::new(AtomicI32::new(0)),
+            pty_tx: Arc::new(std::sync::Mutex::new(None)),
         }
+    }
+
+    pub fn set_channel(&self, tx: EventLoopSender) {
+        *self.pty_tx.lock().unwrap() = Some(tx);
     }
 }
 
@@ -55,6 +64,11 @@ impl EventListener for Listener {
             Event::ChildExit(code) => {
                 self.exit_code.store(code, Ordering::Relaxed);
                 self.exited.store(true, Ordering::Relaxed);
+            }
+            Event::PtyWrite(s) => {
+                if let Some(tx) = self.pty_tx.lock().unwrap().as_ref() {
+                    let _ = tx.send(Msg::Input(s.into_bytes().into()));
+                }
             }
             _ => {}
         }
