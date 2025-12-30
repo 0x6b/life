@@ -6,7 +6,7 @@ use crossterm::{
     style::{Color, ResetColor, SetForegroundColor},
 };
 
-use crate::life::Life;
+use crate::life::{Generation, Life};
 
 fn life_color(age: u8) -> Color {
     let v = match age {
@@ -41,10 +41,10 @@ pub fn render_border_footer<W: Write>(
     x: u16,
     w: usize,
     h: usize,
-    generation: usize,
+    generation: Generation,
 ) -> Result<()> {
     queue!(out, MoveTo(x, h as u16 - 1))?;
-    let gen_str = format!(" {generation} ");
+    let gen_str = format!(" {} ", generation.0);
     let dashes = w.saturating_sub(gen_str.len());
     queue!(out, SetForegroundColor(Color::Rgb { r: 60, g: 60, b: 60 }))?;
     write!(out, "╰{}", "─".repeat(dashes))?;

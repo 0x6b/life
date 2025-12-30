@@ -11,6 +11,15 @@ impl StepOutcome {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Generation(pub usize);
+
+impl Generation {
+    pub fn increment(&mut self) {
+        self.0 += 1;
+    }
+}
+
 pub(super) struct Staleness(usize);
 
 impl Staleness {

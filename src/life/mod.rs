@@ -8,7 +8,7 @@ pub use cell::CellAge;
 use grid::Grid2D;
 use rand::{Rng, rng};
 use step::Staleness;
-pub use step::StepOutcome;
+pub use step::{Generation, StepOutcome};
 
 const DOTS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
 const NEIGHBORS: [(isize, isize); 8] =
@@ -18,7 +18,7 @@ pub struct Life {
     cells: Grid2D,
     buf: Grid2D,
     staleness: Staleness,
-    pub generation: usize,
+    pub generation: Generation,
 }
 
 impl Life {
@@ -27,7 +27,7 @@ impl Life {
             cells: Grid2D::new(w, h),
             buf: Grid2D::new(w, h),
             staleness: Staleness::new(),
-            generation: 0,
+            generation: Generation::default(),
         }
     }
 
@@ -44,7 +44,7 @@ impl Life {
             .iter_mut()
             .for_each(|cell| *cell = r.random_bool(0.3).into());
         self.staleness.reset();
-        self.generation = 0;
+        self.generation = Generation::default();
     }
 
     pub fn braille(&self, tx: usize, ty: usize) -> (char, u8) {
@@ -86,7 +86,7 @@ impl Life {
         }
 
         swap(&mut self.cells, &mut self.buf);
-        self.generation += 1;
+        self.generation.increment();
         self.staleness.update(changed, w * h)
     }
 }
