@@ -1,7 +1,4 @@
-use std::{
-    io::{Result, Write},
-    mem::swap,
-};
+use std::io::{Result, Write};
 
 use alacritty_terminal::{
     event::EventListener,
@@ -20,7 +17,7 @@ use crossterm::{
     style::{Attribute, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
 };
 
-use super::cell::{CellFlags, CellStyle, TermCell};
+use super::cell::{CellStyle, TermCell};
 use crate::color::vte_to_crossterm;
 
 pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
@@ -86,46 +83,23 @@ fn build_cell(
         return None;
     }
 
-    let mut fg = vte_to_crossterm(cell.fg, colors);
-    let mut bg = vte_to_crossterm(cell.bg, colors);
-    if cell.flags.contains(Flags::INVERSE) {
-        swap(&mut fg, &mut bg);
-    }
-
-    let mut flags = CellFlags::empty();
-    if cell.flags.contains(Flags::BOLD) {
-        flags |= CellFlags::BOLD;
-    }
-    if cell.flags.contains(Flags::DIM) {
-        flags |= CellFlags::DIM;
-    }
-    if cell.flags.contains(Flags::ITALIC) {
-        flags |= CellFlags::ITALIC;
-    }
-    if cell.flags.contains(Flags::UNDERLINE) {
-        flags |= CellFlags::UNDERLINE;
-    }
+    let (fg, bg) = {
+        let fg = vte_to_crossterm(cell.fg, colors);
+        let bg = vte_to_crossterm(cell.bg, colors);
+        if cell.flags.contains(Flags::INVERSE) { (bg, fg) } else { (fg, bg) }
+    };
 
     Some(TermCell {
         ch: if cell.c == '\0' { ' ' } else { cell.c },
-        style: CellStyle { fg, bg, flags },
+        style: CellStyle { fg, bg, flags: cell.flags.into() },
     })
 }
 
 fn render_cell<W: Write>(out: &mut W, cell: TermCell, x: u16, y: u16) -> Result<()> {
     queue!(out, MoveTo(x, y))?;
     queue!(out, SetForegroundColor(cell.style.fg), SetBackgroundColor(cell.style.bg))?;
-    if cell.style.flags.contains(CellFlags::BOLD) {
-        queue!(out, SetAttribute(Attribute::Bold))?;
-    }
-    if cell.style.flags.contains(CellFlags::DIM) {
-        queue!(out, SetAttribute(Attribute::Dim))?;
-    }
-    if cell.style.flags.contains(CellFlags::ITALIC) {
-        queue!(out, SetAttribute(Attribute::Italic))?;
-    }
-    if cell.style.flags.contains(CellFlags::UNDERLINE) {
-        queue!(out, SetAttribute(Attribute::Underlined))?;
+    for attr in cell.style.flags.attributes() {
+        queue!(out, SetAttribute(attr))?;
     }
     write!(out, "{}", cell.ch)?;
     queue!(out, SetAttribute(Attribute::Reset), ResetColor)

@@ -1,5 +1,6 @@
+use alacritty_terminal::term::cell::Flags as AlacrittyFlags;
 use bitflags::bitflags;
-use crossterm::style::Color;
+use crossterm::style::{Attribute, Color};
 
 bitflags! {
     #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -8,6 +9,41 @@ bitflags! {
         const DIM       = 0b0010;
         const ITALIC    = 0b0100;
         const UNDERLINE = 0b1000;
+    }
+}
+
+impl CellFlags {
+    const FLAG_ATTRS: [(CellFlags, Attribute); 4] = [
+        (CellFlags::BOLD, Attribute::Bold),
+        (CellFlags::DIM, Attribute::Dim),
+        (CellFlags::ITALIC, Attribute::Italic),
+        (CellFlags::UNDERLINE, Attribute::Underlined),
+    ];
+
+    pub fn attributes(self) -> impl Iterator<Item = Attribute> {
+        Self::FLAG_ATTRS
+            .into_iter()
+            .filter(move |(flag, _)| self.contains(*flag))
+            .map(|(_, attr)| attr)
+    }
+}
+
+impl From<AlacrittyFlags> for CellFlags {
+    fn from(flags: AlacrittyFlags) -> Self {
+        let mut result = Self::empty();
+        if flags.contains(AlacrittyFlags::BOLD) {
+            result |= Self::BOLD;
+        }
+        if flags.contains(AlacrittyFlags::DIM) {
+            result |= Self::DIM;
+        }
+        if flags.contains(AlacrittyFlags::ITALIC) {
+            result |= Self::ITALIC;
+        }
+        if flags.contains(AlacrittyFlags::UNDERLINE) {
+            result |= Self::UNDERLINE;
+        }
+        result
     }
 }
 
