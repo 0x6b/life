@@ -8,9 +8,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use alacritty_terminal::{
-    event_loop::EventLoopSender, sync::FairMutex, term::Term, vte::ansi::Rgb,
-};
+use alacritty_terminal::{event_loop::EventLoopSender, sync::FairMutex, term::Term};
 use crossterm::event::EventStream;
 use futures_lite::StreamExt;
 use state::{DirtyFlags, DynFocus, LifeStepper};
@@ -37,7 +35,6 @@ pub struct App {
     life: Life,
     life_prev: Box<[BrailleCell]>,
     term_prev: Box<[TermCell]>,
-    palette_prev: Box<[Option<Rgb>]>,
 
     life_stepper: LifeStepper,
     dirty: DirtyFlags,
@@ -69,7 +66,6 @@ impl App {
         if self.listener.take_dirty() {
             self.dirty |= DirtyFlags::TERM;
         }
-        self.check_palette();
 
         let mut life_dirty = false;
         if self.life_stepper.tick() {

@@ -7,7 +7,10 @@ use crossterm::{
 };
 
 use super::{RenderMode, RenderStrategy};
-use crate::{layout::Size, life::{BrailleCell, Generation, Life}};
+use crate::{
+    layout::Size,
+    life::{BrailleCell, Generation, Life},
+};
 
 impl BrailleCell {
     fn color(self) -> Color {

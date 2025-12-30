@@ -7,8 +7,8 @@ use crossterm::{
 
 use super::App;
 use crate::render::{
-    DynRenderMode, RenderMode, RenderStrategy, Renderer, palette_changed, render_border_footer,
-    render_border_frame, render_life, render_status, render_term,
+    DynRenderMode, RenderMode, RenderStrategy, Renderer, render_border_footer, render_border_frame,
+    render_life, render_status, render_term,
 };
 
 impl App {
@@ -58,12 +58,6 @@ impl App {
         )?;
         self.dirty.remove(super::state::DirtyFlags::BORDER);
         Ok(())
-    }
-
-    pub fn check_palette(&mut self) {
-        if palette_changed(&self.term.lock(), &mut self.palette_prev) {
-            self.dirty |= super::state::DirtyFlags::REDRAW;
-        }
     }
 }
 

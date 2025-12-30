@@ -10,7 +10,7 @@ use alacritty_terminal::{
     event::WindowSize,
     event_loop::{EventLoop, Msg},
     sync::FairMutex,
-    term::{Config, Term, color::COUNT, test::TermSize},
+    term::{Config, Term, test::TermSize},
     tty,
     tty::Shell,
 };
@@ -39,7 +39,6 @@ impl App {
         let life = Life::new_randomized(layout.life_cells.w, layout.life_cells.h);
         let life_prev = vec![BrailleCell::default(); layout.life.area()].into();
         let term_prev = vec![TermCell::default(); layout.term.area()].into();
-        let palette_prev = vec![None; COUNT].into();
 
         let guard = TermGuard::new()?;
         let out = stdout();
@@ -88,7 +87,6 @@ impl App {
             life,
             life_prev,
             term_prev,
-            palette_prev,
             life_stepper: LifeStepper::new(),
             dirty: DirtyFlags::REDRAW | DirtyFlags::BORDER,
             focus: DynFocus::active(args.delay),

@@ -7,9 +7,8 @@ use alacritty_terminal::{
     term::{
         Term,
         cell::{Cell, Flags},
-        color::{COUNT, Colors},
+        color::Colors,
     },
-    vte::ansi::Rgb,
 };
 use crossterm::{
     cursor::MoveTo,
@@ -22,19 +21,6 @@ use super::{
     cell::{CellStyle, TermCell},
 };
 use crate::{color::vte_to_crossterm, layout::Size};
-
-pub fn palette_changed<T: EventListener>(term: &Term<T>, prev: &mut [Option<Rgb>]) -> bool {
-    let colors = term.colors();
-    (0..COUNT).fold(false, |changed, i| {
-        let cur = colors[i];
-        if prev[i] != cur {
-            prev[i] = cur;
-            true
-        } else {
-            changed
-        }
-    })
-}
 
 pub fn render_term<W: Write, T: EventListener, S: RenderStrategy>(
     out: &mut W,
