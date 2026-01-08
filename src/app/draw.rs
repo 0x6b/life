@@ -5,7 +5,7 @@ use crossterm::{
     queue,
 };
 
-use super::App;
+use super::{App, state::DirtyFlags};
 use crate::render::{
     DynRenderMode, RenderMode, RenderStrategy, Renderer, render_border_footer, render_border_frame,
     render_life, render_status, render_term,
@@ -56,7 +56,7 @@ impl App {
             self.layout.life.w,
             &self.cmd_name,
         )?;
-        self.dirty.remove(super::state::DirtyFlags::BORDER);
+        self.dirty.remove(DirtyFlags::BORDER);
         Ok(())
     }
 }

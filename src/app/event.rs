@@ -1,4 +1,4 @@
-use std::io::Result;
+use std::io::{Error, Result};
 
 use alacritty_terminal::{event::WindowSize, event_loop::Msg, term::test::TermSize};
 use crossterm::{
@@ -16,11 +16,11 @@ use crate::{
 };
 
 impl App {
-    pub fn on_event(&mut self, ev: Event) -> Result<bool> {
+    pub fn on_event(&mut self, ev: &Event) -> Result<bool> {
         match ev {
-            Event::Key(k) if k.kind == KeyEventKind::Press => self.on_key(k),
+            Event::Key(k) if k.kind == KeyEventKind::Press => self.on_key(*k),
             Event::Resize(w, h) => {
-                self.on_resize(w, h)?;
+                self.on_resize(*w, *h)?;
                 Ok(false)
             }
             Event::FocusGained => {
@@ -54,8 +54,7 @@ impl App {
     }
 
     fn on_resize(&mut self, w: u16, h: u16) -> Result<()> {
-        self.layout = Layout::from_size(w, h)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        self.layout = Layout::from_size(w, h).map_err(|e| Error::other(e.to_string()))?;
 
         let win = WindowSize {
             num_cols: self.layout.term.w as u16,

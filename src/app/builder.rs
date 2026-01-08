@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     env::current_dir,
-    io::{Result, stdout},
+    io::{Error, Result, stdout},
     sync::Arc,
     thread::spawn,
 };
@@ -12,7 +12,7 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::{Config, Term, test::TermSize},
     tty,
-    tty::Shell,
+    tty::{Options, Shell},
 };
 use crossterm::{event::EventStream, terminal::size};
 
@@ -30,12 +30,11 @@ use crate::{
 };
 
 impl App {
-    pub fn new(args: Args) -> Result<Self> {
+    pub fn new(args: &Args) -> Result<Self> {
         let cmd_name = args.cmd.join(" ");
         let probe = ColorProbe::run();
         let (tw, th) = size()?;
-        let layout = Layout::from_size(tw, th)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let layout = Layout::from_size(tw, th).map_err(|e| Error::other(e.to_string()))?;
 
         let life = Life::new_randomized(layout.life_cells.w, layout.life_cells.h);
         let life_prev = vec![BrailleCell::default(); layout.life.area()].into();
@@ -58,16 +57,16 @@ impl App {
             cell_width: 1,
             cell_height: 1,
         };
-        let cfg = tty::Options {
+        let cfg = Options {
             shell: Some(shell),
             working_directory: current_dir().ok(),
             drain_on_exit: false,
             env: HashMap::from([("TERM".into(), "xterm-256color".into())]),
         };
 
-        let pty = tty::new(&cfg, win, 0).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let pty = tty::new(&cfg, win, 0).map_err(|e| Error::other(e.to_string()))?;
         let el = EventLoop::new(term.clone(), listener.clone(), pty, false, false)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+            .map_err(|e| Error::other(e.to_string()))?;
         let tx = el.channel();
         listener.bind_channel(tx.clone());
         spawn(move || el.spawn().join());
@@ -96,9 +95,9 @@ impl App {
 
     fn build_shell(cmd: &[String]) -> Shell {
         if cmd.len() == 1 && cmd[0].contains(' ') {
-            tty::Shell::new("sh".into(), vec!["-c".into(), cmd[0].clone()])
+            Shell::new("sh".into(), vec!["-c".into(), cmd[0].clone()])
         } else {
-            tty::Shell::new(cmd[0].clone(), cmd[1..].to_vec())
+            Shell::new(cmd[0].clone(), cmd[1..].to_vec())
         }
     }
 }

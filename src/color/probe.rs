@@ -34,7 +34,7 @@ impl ProbeColors {
         self.received == ProbeFlags::ALL
     }
 
-    pub(super) fn apply(&mut self, response: OscColorResponse) {
+    pub(super) fn apply(&mut self, response: &OscColorResponse) {
         let Some(rgb) = response.rgb else { return };
         let flag = match response.kind {
             OscColorKind::Foreground => ProbeFlags::FG,

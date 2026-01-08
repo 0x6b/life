@@ -1,4 +1,4 @@
-use alacritty_terminal::term::cell::Flags as AlacrittyFlags;
+use alacritty_terminal::term::cell::{Flags as AlacrittyFlags, Flags};
 use bitflags::bitflags;
 use crossterm::style::{Attribute, Color};
 
@@ -32,16 +32,16 @@ impl CellFlags {
 impl From<AlacrittyFlags> for CellFlags {
     fn from(flags: AlacrittyFlags) -> Self {
         let mut result = Self::empty();
-        if flags.contains(AlacrittyFlags::BOLD) {
+        if flags.contains(Flags::BOLD) {
             result |= Self::BOLD;
         }
-        if flags.contains(AlacrittyFlags::DIM) {
+        if flags.contains(Flags::DIM) {
             result |= Self::DIM;
         }
-        if flags.contains(AlacrittyFlags::ITALIC) {
+        if flags.contains(Flags::ITALIC) {
             result |= Self::ITALIC;
         }
-        if flags.contains(AlacrittyFlags::UNDERLINE) {
+        if flags.contains(Flags::UNDERLINE) {
             result |= Self::UNDERLINE;
         }
         result

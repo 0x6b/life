@@ -1,11 +1,17 @@
-use std::{fmt, fmt::Formatter};
+use std::{
+    error::Error,
+    fmt,
+    fmt::{Display, Formatter},
+};
+
+use lexopt::Parser;
 
 #[derive(Debug)]
 pub enum ArgsError {
     MissingCommand,
 }
 
-impl fmt::Display for ArgsError {
+impl Display for ArgsError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingCommand => write!(f, "Usage: life [-d <ms>] -- <command> [args...]"),
@@ -13,7 +19,7 @@ impl fmt::Display for ArgsError {
     }
 }
 
-impl std::error::Error for ArgsError {}
+impl Error for ArgsError {}
 
 pub struct Args {
     pub cmd: Vec<String>,
@@ -24,11 +30,11 @@ impl Args {
     pub fn parse() -> Result<Self, ArgsError> {
         use lexopt::prelude::*;
         let (mut delay, mut cmd) = (16, Vec::new());
-        let mut p = lexopt::Parser::from_env();
+        let mut p = Parser::from_env();
         while let Ok(Some(arg)) = p.next() {
             match arg {
                 Short('d') | Long("delay") => {
-                    delay = p.value().ok().and_then(|v| v.parse().ok()).unwrap_or(100)
+                    delay = p.value().ok().and_then(|v| v.parse().ok()).unwrap_or(100);
                 }
                 Short('h') | Long("help") => {
                     return Err(ArgsError::MissingCommand);

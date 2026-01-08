@@ -78,7 +78,7 @@ impl EventListener for TermListener {
             }
             Event::Exit => self.set_exited(),
             Event::ChildExit(code) => {
-                self.exit_code.store(code, Ordering::Relaxed);
+                self.exit_code.store(code.code().unwrap(), Ordering::Relaxed);
                 self.set_exited();
             }
             Event::ColorRequest(index, formatter) => {

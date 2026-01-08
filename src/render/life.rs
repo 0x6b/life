@@ -3,7 +3,7 @@ use std::io::{Result, Write};
 use crossterm::{
     cursor::MoveTo,
     queue,
-    style::{Color, ResetColor, SetForegroundColor},
+    style::{Color, Color::Rgb, ResetColor, SetForegroundColor},
 };
 
 use super::{RenderMode, RenderStrategy};
@@ -27,7 +27,7 @@ impl BrailleCell {
             21..=50 => 70,
             _ => 50,
         };
-        Color::Rgb { r: v, g: v, b: v }
+        Rgb { r: v, g: v, b: v }
     }
 }
 
