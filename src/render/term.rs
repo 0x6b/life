@@ -64,12 +64,7 @@ pub fn render_term<W: Write, T: EventListener, S: RenderStrategy>(
     Ok(())
 }
 
-fn build_cell(
-    line: Option<&Row<Cell>>,
-    col: usize,
-    max_cols: usize,
-    colors: &Colors,
-) -> TermCell {
+fn build_cell(line: Option<&Row<Cell>>, col: usize, max_cols: usize, colors: &Colors) -> TermCell {
     let Some(line) = line else { return TermCell::default() };
     if col >= max_cols {
         return TermCell::default();

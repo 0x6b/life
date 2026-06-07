@@ -6,7 +6,7 @@ use std::mem::swap;
 
 pub use cell::CellAge;
 use grid::Grid2D;
-use rand::{Rng, rng};
+use rand::{RngExt, rng};
 use step::Staleness;
 pub use step::{Generation, StepOutcome};
 
@@ -66,8 +66,7 @@ impl Life {
             self.cells
                 .get(x, y)
                 .filter(|c| c.is_alive())
-                .map(|cell| (bits + DOTS[i / 4][i % 4], age.max(cell.age())))
-                .unwrap_or((bits, age))
+                .map_or((bits, age), |cell| (bits + DOTS[i / 4][i % 4], age.max(cell.age())))
         });
         BrailleCell { ch: char::from_u32(0x2800 + bits).unwrap(), age }
     }
@@ -82,7 +81,7 @@ impl Life {
                 .filter(|&&(dx, dy)| {
                     let nx = x.wrapping_add_signed(dx);
                     let ny = y.wrapping_add_signed(dy);
-                    self.cells.get(nx, ny).is_some_and(|c| c.is_alive())
+                    self.cells.get(nx, ny).is_some_and(CellAge::is_alive)
                 })
                 .count();
 
@@ -92,7 +91,7 @@ impl Life {
 
             let next = if survives { current.increment() } else { CellAge::default() };
             self.buf.set(x, y, next);
-            changed += (alive != survives) as usize;
+            changed += usize::from(alive != survives);
         }
 
         swap(&mut self.cells, &mut self.buf);

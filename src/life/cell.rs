@@ -17,6 +17,6 @@ impl CellAge {
 
 impl From<bool> for CellAge {
     fn from(alive: bool) -> Self {
-        Self(alive as u8)
+        Self(u8::from(alive))
     }
 }

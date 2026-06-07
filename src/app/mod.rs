@@ -45,7 +45,7 @@ impl App {
     pub async fn run(mut self) -> Result<i32> {
         loop {
             select! {
-                _ = sleep(self.focus.delay()) => {
+                () = sleep(self.focus.delay()) => {
                     if self.listener.exited() {
                         break;
                     }
@@ -53,7 +53,7 @@ impl App {
                 }
                 ev = self.events.next() => {
                     if let Some(Ok(ev)) = ev
-                        && self.on_event(ev)? {
+                        && self.on_event(&ev)? {
                             return Ok(0);
                         }
                 }

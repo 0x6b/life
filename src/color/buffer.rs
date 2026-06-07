@@ -12,7 +12,7 @@ impl ColorProbe {
         while i + 1 < self.buffer.len() {
             if let Some((end, content)) = self.find_osc_sequence(i) {
                 if let Some(response) = OscColorResponse::parse(content, parse_osc_rgb) {
-                    self.colors.apply(response);
+                    self.colors.apply(&response);
                     ranges.push(i..end);
                 }
                 i = end;
@@ -105,7 +105,7 @@ impl ColorProbe {
     }
 
     pub(super) fn finish(self) -> ProbeResult {
-        super::probe::ProbeResult {
+        ProbeResult {
             defaults: self.colors.into_defaults(),
             buffered_input: self.buffer,
         }

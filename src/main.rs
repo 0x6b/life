@@ -31,5 +31,5 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<i32> {
-    App::new(args)?.run().await
+    App::new(&args)?.run().await
 }

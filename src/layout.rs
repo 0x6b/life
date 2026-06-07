@@ -1,4 +1,8 @@
-use std::fmt;
+use std::{
+    error::Error,
+    fmt,
+    fmt::{Display, Formatter},
+};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Size {
@@ -12,8 +16,8 @@ pub struct TerminalTooSmall {
     pub minimum: Size,
 }
 
-impl fmt::Display for TerminalTooSmall {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for TerminalTooSmall {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "Terminal too small: need {}x{}, got {}x{}",
@@ -22,7 +26,7 @@ impl fmt::Display for TerminalTooSmall {
     }
 }
 
-impl std::error::Error for TerminalTooSmall {}
+impl Error for TerminalTooSmall {}
 
 impl Size {
     pub const fn new(w: usize, h: usize) -> Self {
